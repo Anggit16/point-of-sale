@@ -61,6 +61,16 @@ function receiptHtml(order: Order, settings: StoreSettings): string {
       (order.subtotal - order.discount + order.tax - order.total) * 100,
     ) / 100;
 
+  // A voided order must be unmistakable on paper — big banner up top.
+  const voidBanner =
+    order.status === "void"
+      ? `<div class="center void">*** VOIDED ***</div>` +
+        `<div class="center muted">Cancelled ${
+          order.voidedAt ? new Date(order.voidedAt).toLocaleString() : ""
+        }${order.voidedByName ? ` by ${escapeHtml(order.voidedByName)}` : ""}</div>` +
+        `<div class="sep"></div>`
+      : "";
+
   const totals = [
     row("Subtotal", formatCurrency(order.subtotal)),
     ...(order.discount > 0 ? [row(`Discount`, `-${formatCurrency(order.discount)}`)] : []),
@@ -96,6 +106,7 @@ function receiptHtml(order: Order, settings: StoreSettings): string {
   .sep { border-top: 1px dashed #000; margin: 6px 0; }
   .row { display: flex; justify-content: space-between; gap: 6px; }
   .row.strong { font-weight: bold; font-size: 14px; }
+  .void { font-size: 14px; font-weight: bold; letter-spacing: 1px; margin: 4px 0; }
   .item { margin-bottom: 5px; }
   .footer { margin-top: 8px; font-size: 11px; }
 </style>
@@ -103,6 +114,7 @@ function receiptHtml(order: Order, settings: StoreSettings): string {
 <body>
   ${header}
   <div class="sep"></div>
+  ${voidBanner}
   ${meta}
   <div class="sep"></div>
   ${items}

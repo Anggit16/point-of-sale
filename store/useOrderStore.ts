@@ -48,6 +48,11 @@ export interface Order {
   change: number;
   paymentMethod: "cash" | "card";
   cashier: string;
+  /** "active", or "void" once an admin cancels the order (kept for audit). */
+  status: "active" | "void";
+  /** Present once voided — when it happened and which admin did it. */
+  voidedAt?: string | null;
+  voidedByName?: string | null;
   createdAt: string;
 }
 
@@ -65,6 +70,12 @@ interface OrderState {
    * receipt without re-deriving anything.
    */
   placeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; error?: string; order?: Order }>;
+  /**
+   * Cancel an order (admin only). The server marks it "void" — kept as an
+   * audit trail — AND restores the stock in the same transaction, so both
+   * slices are refreshed here, exactly like checkout in reverse.
+   */
+  voidOrder: (id: string) => Promise<{ ok: boolean; error?: string; order?: Order }>;
 }
 
 export const useOrderStore = create<OrderState>()((set, get) => ({
@@ -95,6 +106,25 @@ export const useOrderStore = create<OrderState>()((set, get) => ({
       // The server decremented stock inside the same transaction, so refresh
       // BOTH slices — forced, because the cache would otherwise skip them
       // (the new order / lower stock would not appear until TTL expiry).
+      await Promise.all([
+        get().hydrate({ force: true }),
+        useInventoryStore.getState().hydrate({ silent: true, force: true }),
+      ]);
+      emitDomainChange("orders");
+      emitDomainChange("products");
+      return { ok: true, order: data.order };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Failed" };
+    }
+  },
+
+  voidOrder: async (id) => {
+    try {
+      const data = await apiFetch<{ order: Order }>(`/orders/${id}/void`, {
+        method: "POST",
+      });
+      // The server restored the stock in the same transaction — refresh
+      // BOTH slices and tell every other tab, mirroring placeOrder.
       await Promise.all([
         get().hydrate({ force: true }),
         useInventoryStore.getState().hydrate({ silent: true, force: true }),

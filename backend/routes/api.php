@@ -27,6 +27,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/orders', [OrderController::class, 'index']);
     Route::post('/orders', [OrderController::class, 'store']);
+    // Cancel an order (any signed-in user — cashier or admin): the row stays
+    // as an audit trail and the stock comes back. Bound by order_code.
+    Route::post('/orders/{order}/void', [OrderController::class, 'void']);
 
     Route::get('/settings', [SettingController::class, 'show']);
     Route::put('/settings', [SettingController::class, 'update']);

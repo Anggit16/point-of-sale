@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -16,6 +16,7 @@ import AuthGuard from "@/components/AuthGuard";
 import AppShell from "@/components/AppShell";
 import { useOrderStore } from "@/store/useOrderStore";
 import { LOW_STOCK_THRESHOLD, useInventoryStore } from "@/store/useInventoryStore";
+import { activeOrders } from "@/lib/stats";
 import { formatCurrency } from "@/lib/format";
 
 function StatCard({
@@ -73,9 +74,13 @@ export default function DashboardPage() {
 
   const loading = ordersLoading && orders.length === 0;
 
+  // Voided orders are history — every money figure below counts only the
+  // active sales (the recent list still shows voided rows, clearly tagged).
+  const sales = useMemo(() => activeOrders(orders), [orders]);
+
   // --- Today ---
   const today = new Date().toDateString();
-  const todayOrders = orders.filter(
+  const todayOrders = sales.filter(
     (o) => new Date(o.createdAt).toDateString() === today,
   );
   const revenueToday = todayOrders.reduce((s, o) => s + o.total, 0);
@@ -93,7 +98,7 @@ export default function DashboardPage() {
   });
   const perDay = days.map((d) => ({
     label: d.toLocaleDateString("en-US", { weekday: "short" }),
-    total: orders
+    total: sales
       .filter((o) => new Date(o.createdAt).toDateString() === d.toDateString())
       .reduce((s, o) => s + o.total, 0),
   }));
@@ -101,7 +106,7 @@ export default function DashboardPage() {
 
   // --- Top products by quantity (all time) ---
   const byProduct = new Map<string, number>();
-  for (const order of orders)
+  for (const order of sales)
     for (const line of order.lines)
       byProduct.set(line.name, (byProduct.get(line.name) ?? 0) + line.qty);
   const topProducts = [...byProduct.entries()]
@@ -240,9 +245,17 @@ export default function DashboardPage() {
                             )}
                           </p>
                         </div>
-                        <span className="shrink-0 font-bold tabular-nums text-slate-900">
-                          {formatCurrency(order.total)}
-                        </span>
+                        <div className="shrink-0 text-right">
+                          {order.status === "void" ? (
+                            <span className="text-xs font-bold uppercase tracking-wide text-red-500">
+                              Void
+                            </span>
+                          ) : (
+                            <span className="font-bold tabular-nums text-slate-900">
+                              {formatCurrency(order.total)}
+                            </span>
+                          )}
+                        </div>
                       </li>
                     ))}
                   </ul>

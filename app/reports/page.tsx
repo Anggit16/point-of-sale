@@ -16,6 +16,7 @@ import AppShell from "@/components/AppShell";
 import { useOrderStore } from "@/store/useOrderStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import {
+  activeOrders,
   filterOrdersByPeriod,
   summarizeOrders,
   type Period,
@@ -47,8 +48,9 @@ export default function ReportsPage() {
     hydrate();
   }, [hydrate]);
 
+  // Voided orders never appear here — a sales report measures real sales.
   const filtered = useMemo(
-    () => filterOrdersByPeriod(orders, period),
+    () => filterOrdersByPeriod(activeOrders(orders), period),
     [orders, period],
   );
   const summary = useMemo(() => summarizeOrders(filtered), [filtered]);

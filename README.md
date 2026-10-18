@@ -59,7 +59,7 @@ npm run dev                            # http://localhost:3000
 
 **Role enforcement is server-side** via `EnsureUserIsAdmin` middleware (cashier → `403` on `/users`, product writes, `/settings`).
 
-Run the API smoke test: `node scripts/api-test.js` (26 assertions, incl. payment rounding — every due floored to the nearest 100, cash & card — tender & change calculation, underpayment 422, stock decrement & restore, 403 guard & the IDR-only settings contract) and the CSV/Rupiah test: `node scripts/csv-test.js` (17 assertions).
+Run the API smoke test: `node scripts/api-test.js` (32 assertions, incl. payment rounding & order voiding — every due floored to the nearest 100, cash & card — tender & change calculation, underpayment 422, stock decrement & restore, 403 guard & the IDR-only settings contract) and the CSV/Rupiah test: `node scripts/csv-test.js` (17 assertions).
 
 ## Authentication
 
@@ -117,7 +117,8 @@ On small screens the right panel becomes a slide-in drawer opened by the floatin
 - **Checkout flow** — charging `POST`s the order to the API (stock is decremented atomically in a DB transaction), resets the cart, mints a fresh order ID and shows an animated receipt overlay. With the **Cash** method the Charge button first opens the **cash tender dialog** (quick-cash chips — exact amount & IDR denominations — plus a *money received* input with live *change*); the server re-validates the tender against its own total (underpayment → 422) and derives the change itself. **Payment rounding**: every amount *due* — cash and card — is floored to the nearest 100 (18.257 → 18.200) on both client & server, so change and charged amounts stay round; the few-Rupiah gap is shown as a *Round down* line on the summary, tender dialog, receipt, order detail and the transactions CSV. The success overlay, order detail and printed receipt all show **Paid / Change**; card charges pass straight through with `paid = due, change = 0`.
 - **Receipt printing** — print any receipt (right after checkout, or re-print from **Transactions → order detail**) as an 80mm thermal-style ticket: store name/address/phone, order meta, line items, subtotal, discount, tax and total. Rendered into a hidden iframe (`lib/receipt.ts`) so popup blockers never interfere; `@page size: 80mm auto` fits thermal rolls and still works on A4.
 - **Inventory (admin)** — add/edit/delete products, adjust stock, low-stock & out-of-stock filters; changes are persisted to MySQL and appear instantly on the POS screen.
-- **Transaction history** — every completed checkout is saved server-side with a full receipt; today's order count, items sold and revenue at a glance. **Export CSV** downloads the visible list (respects the active search).
+- **Transaction history** — every completed checkout is saved server-side with a full receipt; today's order count, items sold and revenue at a glance. **Export CSV** downloads the visible list (respects the active search), with a `Status` column (`Active`/`Void`); the Total row counts active sales only.
+- **Void / cancel a transaction (cashier & admin)** — from the order detail, a two-step red confirm cancels an order: the row is **kept forever as an audit trail** (status `void` + who/when) while its stock is restored in the same DB transaction; a second void is rejected (422). Voided orders are tagged red with a struck-through total in the history and dashboard lists, excluded from every money figure (dashboard, reports, CSV totals), and printed receipts carry a big `*** VOIDED ***` banner. Order binding uses the public `ORD-XXXXXX` code (`getRouteKeyName`).
 - **Dashboard (admin)** — revenue today, 7-day revenue chart, recent transactions, top products, stock alerts.
 - **Reports (admin & cashier)** — period filter (today/7d/30d/all), revenue, orders, items, avg sale, cash-vs-card breakdown, product performance table. **Export CSV** downloads the selected period: summary block + one row per transaction + product performance (`lib/csv.ts` — `;` separator, UTF-8 BOM, locale decimal separator so Indonesian Excel parses numbers correctly).
 - **Settings (admin)** — store profile (name/tagline/address/phone), configurable tax rate applied live at checkout (stored in the `settings` table), receipt footer message, demo-data reset. The whole system is **IDR-only** — there is no currency picker or conversion; money renders as whole Rupiah without decimals (`Rp 15.000`).
@@ -147,7 +148,7 @@ components/
   ProductGrid.tsx       # responsive, filtered grid (fetches /api/products)
   order/
     OrderPanel.tsx      # right panel shell + receipt overlay + checkout
-    CashDialog.tsx      # cash tender overlay (money received & change)
+    CashDialog.tsx      # cash tender POPUP (money received & change, portal to body)
     CartItem.tsx        # cart line with qty stepper
     CartSummary.tsx     # sticky totals + Charge button (loading/error)
   inventory/
@@ -180,7 +181,7 @@ lib/
   csv.ts                 # CSV export (Excel-friendly: ; sep, BOM, locale decimals)
   receipt.ts             # 80mm thermal receipt rendering + print (hidden iframe)
 scripts/
-  api-test.js           # 26-assertion API smoke test (incl. cash rounding & tender/change)
+  api-test.js           # 32-assertion API smoke test (incl. cash rounding, tender/change & void)
   cors-test.js          # CORS preflight check
   csv-test.js           # 17-assertion CSV + Rupiah formatting test
 backend/                # Laravel 13 API (routes/api.php — 19 endpoints)

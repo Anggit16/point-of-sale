@@ -29,6 +29,9 @@ class OrderResource extends JsonResource
             'change' => (float) ($this->change ?? 0),
             'paymentMethod' => $this->payment_method,
             'cashier' => $this->cashier_name,
+            'status' => $this->status ?? 'active',
+            'voidedAt' => $this->voided_at?->toIso8601String(),
+            'voidedByName' => $this->voided_by_name,
             'createdAt' => $this->created_at?->toIso8601String(),
         ];
     }

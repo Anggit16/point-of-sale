@@ -136,6 +136,40 @@ class OrderController extends Controller
         return response()->json(['order' => new OrderResource($order)], 201);
     }
 
+    /**
+     * POST /api/orders/{order}/void — any signed-in user (cashier or admin).
+     *
+     * Cancels a transaction: the order row is kept forever as an audit trail
+     * (status "void", with who/when) while every line item's stock goes back
+     * on the shelves. The restore and the status flip share one locked
+     * transaction, so stock can never drift from the order state. Voiding an
+     * already-void order is rejected (422) — each order cancels only once.
+     */
+    public function void(Request $request, Order $order): JsonResponse
+    {
+        if ($order->status === 'void') {
+            return response()->json(['message' => 'Order is already void.'], 422);
+        }
+
+        DB::transaction(function () use ($order, $request) {
+            foreach ($order->items as $item) {
+                Product::whereKey($item->product_id)->lockForUpdate()->increment('stock', $item->qty);
+            }
+
+            $order->update([
+                'status' => 'void',
+                'voided_at' => now(),
+                'voided_by' => $request->user()->id,
+                'voided_by_name' => $request->user()->name,
+            ]);
+        });
+
+        return response()->json([
+            'message' => 'Order voided — stock restored.',
+            'order' => new OrderResource($order->fresh('items')),
+        ]);
+    }
+
     private function loadSettings(): array
     {
         return Setting::pluck('value', 'key')->toArray();

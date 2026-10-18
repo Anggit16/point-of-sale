@@ -21,6 +21,10 @@ class Order extends Model
         'payment_method',
         'cashier_id',
         'cashier_name',
+        'status',
+        'voided_at',
+        'voided_by',
+        'voided_by_name',
     ];
 
     protected function casts(): array
@@ -33,7 +37,18 @@ class Order extends Model
             'total' => 'decimal:2',
             'amount_paid' => 'decimal:2',
             'change' => 'decimal:2',
+            'voided_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Orders are identified externally by their human order code
+     * (ORD-XXXXXX — what the client and the receipt show), not by the
+     * auto-increment key, so route model binding resolves on the code.
+     */
+    public function getRouteKeyName(): string
+    {
+        return 'order_code';
     }
 
     public function items(): HasMany

@@ -1,8 +1,18 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "framer-motion";
-import { Banknote, CreditCard, Hash, Printer, User } from "lucide-react";
+import {
+  Ban,
+  Banknote,
+  CreditCard,
+  Hash,
+  Loader2,
+  Printer,
+  User,
+} from "lucide-react";
 import type { Order } from "@/store/useOrderStore";
+import { useOrderStore } from "@/store/useOrderStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { formatCurrency } from "@/lib/format";
 import { printOrderReceipt } from "@/lib/receipt";
@@ -10,6 +20,9 @@ import { cn } from "@/lib/utils";
 
 /**
  * Order detail modal — shows the full receipt of a completed order.
+ * Cashiers and admins can also VOID the transaction here: the row is kept
+ * as an audit trail while the server restores the stock. Two-step confirm,
+ * so one accidental tap never cancels a sale.
  */
 export default function OrderDetailModal({
   order,
@@ -20,6 +33,30 @@ export default function OrderDetailModal({
 }) {
   const itemCount = order.lines.reduce((n, l) => n + l.qty, 0);
   const settings = useSettingsStore((s) => s.settings);
+  const voidOrder = useOrderStore((s) => s.voidOrder);
+  const [confirming, setConfirming] = useState(false);
+  const [voiding, setVoiding] = useState(false);
+  const [voidError, setVoidError] = useState<string | null>(null);
+
+  const isVoid = order.status === "void";
+  // Void is open to cashiers too (the API allows any signed-in user); the
+  // two-step confirm keeps an accidental tap from ever cancelling a sale.
+  const canVoid = !isVoid;
+
+  const handleVoid = async () => {
+    setVoiding(true);
+    setVoidError(null);
+    const result = await voidOrder(order.id);
+    setVoiding(false);
+    if (!result.ok) {
+      setVoidError(result.error ?? "Void failed — the order was NOT changed.");
+      return;
+    }
+    setConfirming(false);
+    // The parent derives the order from the refreshed store, so the modal
+    // now shows the voided state (banner, restored stock) by itself.
+  };
+
   // Payment rounding, derived — legacy orders show 0 so the row stays hidden.
   const rounding =
     Math.round(
@@ -59,22 +96,51 @@ export default function OrderDetailModal({
               })}
             </p>
           </div>
-          <span
-            className={cn(
-              "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold",
-              order.paymentMethod === "card"
-                ? "bg-blue-50 text-blue-700"
-                : "bg-emerald-50 text-emerald-700",
+          <div className="flex items-center gap-1.5">
+            {isVoid && (
+              <span className="flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-red-600">
+                <Ban className="h-3 w-3" />
+                Void
+              </span>
             )}
-          >
-            {order.paymentMethod === "card" ? (
-              <CreditCard className="h-3 w-3" />
-            ) : (
-              <Banknote className="h-3 w-3" />
-            )}
-            {order.paymentMethod === "card" ? "Card" : "Cash"}
-          </span>
+            <span
+              className={cn(
+                "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold",
+                order.paymentMethod === "card"
+                  ? "bg-blue-50 text-blue-700"
+                  : "bg-emerald-50 text-emerald-700",
+              )}
+            >
+              {order.paymentMethod === "card" ? (
+                <CreditCard className="h-3 w-3" />
+              ) : (
+                <Banknote className="h-3 w-3" />
+              )}
+              {order.paymentMethod === "card" ? "Card" : "Cash"}
+            </span>
+          </div>
         </div>
+
+        {/* Void banner — who cancelled it, and that the stock came back */}
+        {isVoid && (
+          <div className="border-b border-red-100 bg-red-50 px-5 py-2.5">
+            <p className="text-xs font-semibold text-red-700">
+              Cancelled
+              {order.voidedByName ? ` by ${order.voidedByName}` : ""}
+              {order.voidedAt
+                ? ` · ${new Date(order.voidedAt).toLocaleString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}`
+                : ""}
+            </p>
+            <p className="mt-0.5 text-xs text-red-500">
+              Stock has been restored — this order no longer counts as revenue.
+            </p>
+          </div>
+        )}
 
         {/* Lines */}
         <div className="flex-1 overflow-y-auto px-5 py-3">
@@ -156,20 +222,63 @@ export default function OrderDetailModal({
         </div>
 
         {/* Actions */}
-        <div className="flex gap-2 border-t border-slate-100 px-5 py-3">
-          <button
-            onClick={() => printOrderReceipt(order, settings)}
-            className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-bold text-white shadow-sm shadow-blue-600/30 transition hover:bg-blue-700"
-          >
-            <Printer className="h-4 w-4" />
-            Print receipt
-          </button>
-          <button
-            onClick={onClose}
-            className="h-10 flex-1 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
-          >
-            Close
-          </button>
+        <div className="space-y-2 border-t border-slate-100 px-5 py-3">
+          {voidError && (
+            <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-600">
+              {voidError}
+            </p>
+          )}
+          {canVoid && confirming && (
+            <div className="flex gap-2">
+              <button
+                onClick={handleVoid}
+                disabled={voiding}
+                className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-red-600 text-sm font-bold text-white transition hover:bg-red-700 disabled:opacity-60"
+              >
+                {voiding ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Ban className="h-4 w-4" />
+                )}
+                {voiding ? "Voiding…" : "Confirm void"}
+              </button>
+              <button
+                onClick={() => {
+                  setConfirming(false);
+                  setVoidError(null);
+                }}
+                disabled={voiding}
+                className="h-10 flex-1 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
+              >
+                Keep order
+              </button>
+            </div>
+          )}
+          <div className="flex gap-2">
+            <button
+              onClick={() => printOrderReceipt(order, settings)}
+              className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-bold text-white shadow-sm shadow-blue-600/30 transition hover:bg-blue-700"
+            >
+              <Printer className="h-4 w-4" />
+              Print receipt
+            </button>
+            {canVoid && !confirming && (
+              <button
+                onClick={() => setConfirming(true)}
+                title="Cancel this transaction and restore its stock"
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-red-200 px-4 text-sm font-bold text-red-600 transition hover:bg-red-50"
+              >
+                <Ban className="h-4 w-4" />
+                Void
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="h-10 flex-1 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+            >
+              Close
+            </button>
+          </div>
         </div>
       </motion.div>
     </motion.div>

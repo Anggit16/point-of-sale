@@ -201,6 +201,8 @@ function assert(cond, label) {
   });
   assert(r.status === 201 && r.data.order?.change === 50,
     `tender ${inBetween} (rounded due ${dueQty1} + 50) accepted, change ${r.data.order?.change} (status ${r.status})`);
+  // Keep its id — section 8c voids THIS order.
+  const probeOrderId = r.data.order?.id;
 
   // 8. Orders list includes the new order
   r = await req("/orders");
@@ -218,6 +220,25 @@ function assert(cond, label) {
   assert(restoreRes.status === 200 && p1Restored === stockBefore && p2Restored === p2StockBefore,
     `stock restored (p1 ${stockBefore - qty - 1} -> ${p1Restored}, p2 ${p2StockBefore - 1} -> ${p2Restored})`);
 
+  // 8c. VOID — admin cancels the 7b probe order: kept as an audit trail
+  //     (status "void" + who/when) and its stock is restored. After 8b p1
+  //     sits at stockBefore, so the probe's 1 unit comes back as
+  //     stockBefore + 1; the last line puts the catalog back EXACTLY as found.
+  r = await req(`/orders/${probeOrderId}/void`, { method: "POST" });
+  assert(r.status === 200 && r.data.order?.status === "void" && !!r.data.order?.voidedAt && !!r.data.order?.voidedByName,
+    `void marks ${probeOrderId} as void (status ${r.status}, by ${r.data.order?.voidedByName})`);
+  const p1AfterVoid = (await req("/products")).data.products.find((p) => p.id === p1.id);
+  assert(p1AfterVoid.stock === stockBefore + 1,
+    `void restored the probe's stock (p1 ${stockBefore} -> ${p1AfterVoid.stock})`);
+  // Cancelling twice is rejected — an order voids exactly once.
+  r = await req(`/orders/${probeOrderId}/void`, { method: "POST" });
+  assert(r.status === 422, `second void rejected with 422 (status ${r.status})`);
+  // Remove the unit voiding put back (8b had already restored the probe's stock).
+  await req(`/products/${p1.id}/stock`, { method: "POST", body: { delta: -1 } });
+  const p1Final = (await req("/products")).data.products.find((p) => p.id === p1.id).stock;
+  assert(p1Final === stockBefore,
+    `catalog left exactly as found (p1 ${p1Final} == ${stockBefore})`);
+
   // 9. Cashier cannot list users
   let r2 = await req("/login", {
     method: "POST",
@@ -228,6 +249,34 @@ function assert(cond, label) {
     headers: { Accept: "application/json", Authorization: `Bearer ${kasirToken}` },
   });
   assert(resUsers.status === 403, "cashier gets 403 on GET /users");
+
+  // 9b. Cashiers can void too — a fresh probe order (admin checkout), then
+  //     cancelled with the CASHIER token: allowed (not 403) and the stock
+  //     comes back. Net stock effect is zero, the catalog stays untouched.
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p1.id, name: p1.name, price: p1.price, qty: 1 }],
+      discountPct,
+      taxRate,
+      paymentMethod: "cash",
+      amountPaid: dueQty1,
+    },
+  });
+  const cashierVoidId = r.data.order?.id;
+  const p1BeforeCashierVoid = (await req("/products")).data.products.find((p) => p.id === p1.id).stock;
+  const resVoidKasir = await fetch(`${API}/orders/${cashierVoidId}/void`, {
+    method: "POST",
+    headers: { Accept: "application/json", Authorization: `Bearer ${kasirToken}` },
+  });
+  const cashierVoidBody = await resVoidKasir.json().catch(() => ({}));
+  const p1AfterCashierVoid = (await req("/products")).data.products.find((p) => p.id === p1.id).stock;
+  assert(resVoidKasir.status === 200 && cashierVoidBody.order?.status === "void",
+    `cashier void allowed (status ${resVoidKasir.status}, order ${cashierVoidId} -> ${cashierVoidBody.order?.status})`);
+  assert(p1AfterCashierVoid === p1BeforeCashierVoid + 1,
+    `cashier void restored stock (p1 ${p1BeforeCashierVoid} -> ${p1AfterCashierVoid})`);
 
   // 10. Logout
   r = await req("/logout", { method: "POST" });

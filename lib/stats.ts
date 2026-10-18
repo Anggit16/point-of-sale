@@ -18,6 +18,14 @@ export function filterOrdersByPeriod(orders: Order[], period: Period): Order[] {
   });
 }
 
+/**
+ * Voided orders are history, not sales — every money view (summaries,
+ * dashboards, exports) must run through this filter first.
+ */
+export function activeOrders(orders: Order[]): Order[] {
+  return orders.filter((order) => order.status !== "void");
+}
+
 export interface ProductStat {
   name: string;
   qty: number;
@@ -35,22 +43,25 @@ export interface OrderSummary {
 }
 
 export function summarizeOrders(orders: Order[]): OrderSummary {
-  const revenue = orders.reduce((sum, o) => sum + o.total, 0);
-  const orderCount = orders.length;
-  const itemsSold = orders.reduce(
+  // Defense in depth: even when a caller forgets activeOrders(), a voided
+  // order must never count as revenue, items or product performance.
+  const sales = activeOrders(orders);
+  const revenue = sales.reduce((sum, o) => sum + o.total, 0);
+  const orderCount = sales.length;
+  const itemsSold = sales.reduce(
     (sum, o) => sum + o.lines.reduce((n, l) => n + l.qty, 0),
     0,
   );
   const avgTransaction = orderCount > 0 ? revenue / orderCount : 0;
-  const cashTotal = orders
+  const cashTotal = sales
     .filter((o) => o.paymentMethod === "cash")
     .reduce((sum, o) => sum + o.total, 0);
-  const cardTotal = orders
+  const cardTotal = sales
     .filter((o) => o.paymentMethod === "card")
     .reduce((sum, o) => sum + o.total, 0);
 
   const byProduct = new Map<string, ProductStat>();
-  for (const order of orders) {
+  for (const order of sales) {
     for (const line of order.lines) {
       const entry =
         byProduct.get(line.name) ?? { name: line.name, qty: 0, revenue: 0 };

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { Banknote, Loader2, TriangleAlert, X } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
@@ -12,8 +13,8 @@ import { formatCurrency } from "@/lib/format";
  * change updates live, and Confirm only becomes available once the tender
  * covers the total. The server re-validates the amount against its OWN
  * recomputed total, so this dialog is a fast preview, never the authority.
- * Rendered inside the order panel (same pattern as the receipt overlay),
- * so it works in both the desktop panel and the mobile drawer.
+ * Rendered as a CENTERED POPUP (portal to <body>) so it reads cleanly over
+ * both the desktop order panel and the mobile bottom drawer.
  */
 export default function CashDialog({
   total,
@@ -47,15 +48,28 @@ export default function CashDialog({
     .filter((value) => value > total)
     .slice(0, 4);
 
-  return (
+  // A TRUE popup: portaled to <body> and centered over everything, so it
+  // reads cleanly whether the POS panel is the desktop sidebar or the
+  // mobile bottom drawer (a transformed ancestor can no longer trap it).
+  const popup = (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="absolute inset-0 z-20 flex flex-col justify-center gap-4 overflow-y-auto bg-white/97 px-6 py-6 backdrop-blur-sm"
+      className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4 backdrop-blur-sm"
       role="dialog"
+      aria-modal="true"
       aria-label="Cash payment"
+      onClick={onCancel}
     >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={{ duration: 0.18 }}
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-sm flex-col gap-4 overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+      >
       {/* Header */}
       <div className="flex items-start justify-between">
         <div className="flex items-start gap-2.5">
@@ -133,7 +147,7 @@ export default function CashDialog({
           placeholder="0"
           autoFocus
           disabled={charging}
-          className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-lg font-bold tabular-nums text-slate-900 outline-none transition placeholder:text-slate-300 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-600/10"
+          className="h-12 w-full appearance-none rounded-xl border border-slate-200 bg-slate-50 px-3 text-lg font-bold tabular-nums text-slate-900 outline-none transition placeholder:text-slate-300 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-600/10 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
         />
         {isShort && (
           <p className="mt-1.5 text-xs font-medium text-red-600">
@@ -189,6 +203,10 @@ export default function CashDialog({
           Cancel
         </button>
       </div>
+      </motion.div>
     </motion.div>
   );
+
+  if (typeof document === "undefined") return null;
+  return createPortal(popup, document.body);
 }

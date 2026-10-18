@@ -15,9 +15,10 @@ import {
 import AuthGuard from "@/components/AuthGuard";
 import AppShell from "@/components/AppShell";
 import OrderDetailModal from "@/components/orders/OrderDetailModal";
-import { useOrderStore, type Order } from "@/store/useOrderStore";
+import { useOrderStore } from "@/store/useOrderStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { downloadCsv, type CsvRow } from "@/lib/csv";
+import { activeOrders } from "@/lib/stats";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +32,10 @@ export default function TransactionsPage() {
   const hydrate = useOrderStore((s) => s.hydrate);
   const settings = useSettingsStore((s) => s.settings);
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<Order | null>(null);
+  // Only the ID is held — the order itself is derived from the store, so an
+  // in-flight void refreshes the open modal automatically (no stale copy).
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = orders.find((o) => o.id === selectedId) ?? null;
 
   // Load order history from the API on mount.
   useEffect(() => {
@@ -77,6 +81,7 @@ export default function TransactionsPage() {
         "Payment",
         "Paid",
         "Change",
+        "Status",
       ],
       ...filtered.map(
         (o): CsvRow => [
@@ -97,6 +102,7 @@ export default function TransactionsPage() {
           o.paymentMethod === "card" ? "Card" : "Cash",
           o.amountPaid ?? o.total,
           o.change ?? 0,
+          o.status === "void" ? "Void" : "Active",
         ],
       ),
       [],
@@ -109,14 +115,16 @@ export default function TransactionsPage() {
         "",
         "",
         "",
-        filtered.reduce(
+        // Totals count active sales only — a voided row is history, not money.
+        activeOrders(filtered).reduce(
           (sum, o) =>
             sum +
             Math.round((o.total - (o.subtotal - o.discount + o.tax)) * 100) /
               100,
           0,
         ),
-        filtered.reduce((sum, o) => sum + o.total, 0),
+        activeOrders(filtered).reduce((sum, o) => sum + o.total, 0),
+        "",
         "",
         "",
         "",
@@ -125,9 +133,9 @@ export default function TransactionsPage() {
     downloadCsv(`vendly-transactions-${today}.csv`, rows);
   };
 
-  // "Today" stats (same calendar day)
+  // "Today" stats (same calendar day) — voided orders never count as sales.
   const today = new Date().toDateString();
-  const todayOrders = orders.filter(
+  const todayOrders = activeOrders(orders).filter(
     (o) => new Date(new Date(o.createdAt).getTime()).toDateString() === today,
   );
   const revenueToday = todayOrders.reduce((sum, o) => sum + o.total, 0);
@@ -242,8 +250,11 @@ export default function TransactionsPage() {
                   return (
                     <li key={order.id}>
                       <button
-                        onClick={() => setSelected(order)}
-                        className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:border-slate-300 hover:shadow"
+                        onClick={() => setSelectedId(order.id)}
+                        className={cn(
+                          "flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:border-slate-300 hover:shadow",
+                          order.status === "void" && "opacity-70",
+                        )}
                       >
                         <div
                           className={cn(
@@ -275,16 +286,31 @@ export default function TransactionsPage() {
                           </p>
                         </div>
                         <div className="shrink-0 text-right">
-                          <p className="text-sm font-bold tabular-nums text-slate-900">
+                          <p
+                            className={cn(
+                              "text-sm font-bold tabular-nums",
+                              order.status === "void"
+                                ? "text-slate-400 line-through"
+                                : "text-slate-900",
+                            )}
+                          >
                             {formatCurrency(order.total)}
                           </p>
                           <p className="text-xs text-slate-400">
-                            {itemCount} item{itemCount === 1 ? "" : "s"}
-                            {order.discount > 0 && (
-                              <span className="font-medium text-emerald-600">
-                                {" · −"}
-                                {formatCurrency(order.discount)}
+                            {order.status === "void" ? (
+                              <span className="font-bold uppercase tracking-wide text-red-500">
+                                Void
                               </span>
+                            ) : (
+                              <>
+                                {itemCount} item{itemCount === 1 ? "" : "s"}
+                                {order.discount > 0 && (
+                                  <span className="font-medium text-emerald-600">
+                                    {" · −"}
+                                    {formatCurrency(order.discount)}
+                                  </span>
+                                )}
+                              </>
                             )}
                           </p>
                         </div>
@@ -302,7 +328,7 @@ export default function TransactionsPage() {
           {selected && (
             <OrderDetailModal
               order={selected}
-              onClose={() => setSelected(null)}
+              onClose={() => setSelectedId(null)}
             />
           )}
         </AnimatePresence>
