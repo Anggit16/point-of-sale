@@ -112,8 +112,9 @@ export default function EditUserModal({
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Leave blank to keep current"
+              placeholder="Leave blank to keep current (min. 8)"
               autoComplete="new-password"
+              minLength={8}
               disabled={loading}
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-600/10 disabled:opacity-50"
             />

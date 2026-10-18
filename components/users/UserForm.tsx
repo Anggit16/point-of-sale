@@ -95,8 +95,9 @@ export default function UserForm() {
           type={showPassword ? "text" : "password"}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="Password (min. 6 characters)"
+          placeholder="Password (min. 8 characters)"
           autoComplete="new-password"
+          minLength={8}
           disabled={loading}
           className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-10 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-600/10 disabled:opacity-50"
         />

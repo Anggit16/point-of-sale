@@ -39,15 +39,15 @@ npm run dev                            # http://localhost:3000
 | `admin` | `admin123` | Administrator |
 | `kasir` | `kasir123` | Cashier |
 
-## API (19 endpoints)
+## API (23 endpoints)
 
 | Method | Endpoint | Auth | Notes |
 |---|---|---|---|
-| POST | `/api/login` | — | returns `{ user, token }` |
-| POST | `/api/register` | admin | create account (Option A) |
+| POST | `/api/login` | — | returns `{ user, token }`; rate-limited (`throttle:10,1` — max 10 attempts/minute/IP) |
+| POST | `/api/register` | admin | create account — server-enforced admin-only (`auth:sanctum` + `EnsureUserIsAdmin`); password min 8 chars |
 | POST | `/api/logout` | token | revoke token |
 | GET | `/api/me` | token | current user (session restore) |
-| GET/POST | `/api/users` | admin | list / create users |
+| GET/POST | `/api/users` | admin | list / create users (password min 8 chars) |
 | PUT/DELETE | `/api/users/{id}` | admin | edit / delete (last-admin & self guards) |
 | GET/POST | `/api/products` | token | catalog |
 | PUT/DELETE | `/api/products/{id}` | admin | edit / delete |
@@ -55,11 +55,15 @@ npm run dev                            # http://localhost:3000
 | GET/POST | `/api/orders` | token | history / create (DB transaction + stock lock) |
 | POST | `/api/orders` body | — | `{ customerName, cashier, lines[], discountPct, paymentMethod, taxRate }` — server menghitung subtotal/discount/tax/total dari harga produk |
 | GET | `/api/orders/{id}` | token | receipt |
+| POST | `/api/orders/{id}/void` | token | cancel a transaction (cashier & admin) — status flip + stock restore, audit trail |
+| GET | `/api/shifts` | token | shift history + the currently open shift (Z-report fields null until close) |
+| POST | `/api/shifts` | token | open a shift `{ openingFloat }` — one open shift at a time (422 on a second) |
+| POST | `/api/shifts/{id}/close` | token | close `{ countedCash, note? }` — server recomputes the Z-report (opening float + cash-in − refunds) & snapshots it |
 | GET/PUT | `/api/settings` | admin | store profile, tax rate, receipt footer |
 
-**Role enforcement is server-side** via `EnsureUserIsAdmin` middleware (cashier → `403` on `/users`, product writes, `/settings`).
+**Role enforcement is server-side** via `EnsureUserIsAdmin` middleware (cashier → `403` on `/users`, product writes, `/settings`). Shift open/close is intentionally **not** admin-gated — counting the drawer is daily cashier work.
 
-Run the API smoke test: `node scripts/api-test.js` (32 assertions, incl. payment rounding & order voiding — every due floored to the nearest 100, cash & card — tender & change calculation, underpayment 422, stock decrement & restore, 403 guard & the IDR-only settings contract) and the CSV/Rupiah test: `node scripts/csv-test.js` (17 assertions).
+Run the API smoke test: `node scripts/api-test.js` (41 assertions, incl. payment rounding & order voiding — every due floored to the nearest 100, cash & card — tender & change calculation, underpayment 422, stock decrement & restore, the shift/Z-report lifecycle, & the 403 guard + IDR-only settings contract) and the CSV/Rupiah test: `node scripts/csv-test.js` (17 assertions).
 
 ## Authentication
 
@@ -70,12 +74,13 @@ Run the API smoke test: `node scripts/api-test.js` (32 assertions, incl. payment
 | Sign in | `/login` | Anyone (demo accounts: `admin / admin123` Administrator, `kasir / kasir123` Cashier) |
 | Users | `/users` | **Admin only** — create accounts, edit, activate/deactivate, delete |
 | Transactions | `/transactions` | Admin & cashier — order history with receipts |
+| Shift | `/shift` | Admin & cashier — open/close the drawer, Z-report history & print |
 | Settings | `/settings` | **Admin only** — store configuration (placeholder) |
 
 **Roles & access:**
 
-- **Administrator** → Dashboard, POS, Inventory, Reports, Transactions, Users, Settings (+ user management)
-- **Cashier** → POS, Reports, Transactions
+- **Administrator** → Dashboard, POS, Inventory, Reports, Transactions, Shift, Users, Settings (+ user management)
+- **Cashier** → POS, Reports, Transactions, Shift
 Protected pages use `components/AuthGuard.tsx` (redirects to `/login` when signed out, or to the role home when the role doesn't match). The sidebar filters its menu by role and shows a sign-out button.
 
 **Safety rules** (enforced server-side in `UserController`, plus friendly UI checks):
@@ -119,6 +124,8 @@ On small screens the right panel becomes a slide-in drawer opened by the floatin
 - **Inventory (admin)** — add/edit/delete products, adjust stock, low-stock & out-of-stock filters; changes are persisted to MySQL and appear instantly on the POS screen.
 - **Transaction history** — every completed checkout is saved server-side with a full receipt; today's order count, items sold and revenue at a glance. **Export CSV** downloads the visible list (respects the active search), with a `Status` column (`Active`/`Void`); the Total row counts active sales only.
 - **Void / cancel a transaction (cashier & admin)** — from the order detail, a two-step red confirm cancels an order: the row is **kept forever as an audit trail** (status `void` + who/when) while its stock is restored in the same DB transaction; a second void is rejected (422). Voided orders are tagged red with a struck-through total in the history and dashboard lists, excluded from every money figure (dashboard, reports, CSV totals), and printed receipts carry a big `*** VOIDED ***` banner. Order binding uses the public `ORD-XXXXXX` code (`getRouteKeyName`).
+- **Cash-register shifts & Z-report (admin & cashier)** — every selling session runs inside a shift: open the drawer with an **opening float**, sell all day, then **close with a counted total**. Only one shift can be open at a time (a second open is rejected). On close the server recomputes the **Z-report** — `expected = opening float + cash-in (all cash orders created in the window) − refunds (cash orders voided in the window)` — compares it to the counted drawer, and stores the snapshot (expected / counted / over-short / card total) forever. Card totals are reported separately (they never touch the drawer). The **POS Charge button is gated**: charge with no open shift and a popup asks for the float first, then the charge continues automatically. The `/shift` page shows the live open shift (running cash-in / refunds / card / expected-so-far), a **close popup** with a live over/short difference, an exportable **history** of every closed shift (CSV), and a printable **80mm Z-report** (`lib/zreport.ts`).
+- **Security hardening** — login is rate-limited (`throttle:10,1`, max 10 attempts/minute/IP), account creation requires a real **admin bearer token** server-side (not just the UI guard), and passwords must be **at least 8 characters** on register/create/edit.
 - **Dashboard (admin)** — revenue today, 7-day revenue chart, recent transactions, top products, stock alerts.
 - **Reports (admin & cashier)** — period filter (today/7d/30d/all), revenue, orders, items, avg sale, cash-vs-card breakdown, product performance table. **Export CSV** downloads the selected period: summary block + one row per transaction + product performance (`lib/csv.ts` — `;` separator, UTF-8 BOM, locale decimal separator so Indonesian Excel parses numbers correctly).
 - **Settings (admin)** — store profile (name/tagline/address/phone), configurable tax rate applied live at checkout (stored in the `settings` table), receipt footer message, demo-data reset. The whole system is **IDR-only** — there is no currency picker or conversion; money renders as whole Rupiah without decimals (`Rp 15.000`).
@@ -139,6 +146,7 @@ app/
   dashboard/page.tsx    # sales at a glance (admin only)
   reports/page.tsx      # sales reports per period (admin & cashier)
   settings/page.tsx     # store settings (admin only)
+  shift/page.tsx        # open/close the drawer, Z-report history & print (admin & cashier)
   globals.css           # Tailwind + custom scrollbars
 components/
   Sidebar.tsx           # role-based nav rail + user chip + logout
@@ -147,10 +155,13 @@ components/
   ProductCard.tsx       # single product tile
   ProductGrid.tsx       # responsive, filtered grid (fetches /api/products)
   order/
-    OrderPanel.tsx      # right panel shell + receipt overlay + checkout
+    OrderPanel.tsx      # right panel shell + receipt overlay + checkout (shift-gated charge)
     CashDialog.tsx      # cash tender POPUP (money received & change, portal to body)
     CartItem.tsx        # cart line with qty stepper
     CartSummary.tsx     # sticky totals + Charge button (loading/error)
+  shift/
+    OpenShiftDialog.tsx  # open-shift POPUP (opening float, used by Shift page & POS gate)
+    CloseShiftDialog.tsx # close-shift POPUP (counted drawer, live over/short, prints Z-report)
   inventory/
     ProductModal.tsx    # add/edit product modal (API save)
   orders/
@@ -172,6 +183,7 @@ store/
   useInventoryStore.ts  # products from API (add/edit/delete/stock)
   useOrderStore.ts      # orders from API (placeOrder → POST /orders)
   useSettingsStore.ts   # settings from API (PUT /settings)
+  useShiftStore.ts      # shifts from API (open/close, active-shift selector)
 data/
   store-data.ts         # dummy categories, customers (products come from DB)
 lib/
@@ -180,11 +192,12 @@ lib/
   types.ts, format.ts, utils.ts, stats.ts
   csv.ts                 # CSV export (Excel-friendly: ; sep, BOM, locale decimals)
   receipt.ts             # 80mm thermal receipt rendering + print (hidden iframe)
+  zreport.ts             # 80mm Z-report (end-of-shift) rendering + print
 scripts/
-  api-test.js           # 32-assertion API smoke test (incl. cash rounding, tender/change & void)
+  api-test.js           # 41-assertion API smoke test (incl. cash rounding, tender/change, void & shift lifecycle)
   cors-test.js          # CORS preflight check
   csv-test.js           # 17-assertion CSV + Rupiah formatting test
-backend/                # Laravel 13 API (routes/api.php — 19 endpoints)
+backend/                # Laravel 13 API (routes/api.php — 23 endpoints)
 ```
 
 ## Customizing

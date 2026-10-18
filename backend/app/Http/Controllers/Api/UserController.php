@@ -24,7 +24,7 @@ class UserController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'username' => ['required', 'string', 'max:255', 'unique:users,username'],
-            'password' => ['required', Password::min(6)],
+            'password' => ['required', Password::min(8)],
             'role' => ['required', Rule::in(['admin', 'cashier'])],
         ]);
 
@@ -42,7 +42,7 @@ class UserController extends Controller
     {
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:255'],
-            'password' => ['sometimes', Password::min(6)],
+            'password' => ['sometimes', Password::min(8)],
             'role' => ['sometimes', Rule::in(['admin', 'cashier'])],
             'active' => ['sometimes', 'boolean'],
         ]);

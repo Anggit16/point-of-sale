@@ -7,6 +7,7 @@ import { useAuthStore } from "@/store/useAuthStore";
 import { useInventoryStore } from "@/store/useInventoryStore";
 import { useOrderStore } from "@/store/useOrderStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { useShiftStore } from "@/store/useShiftStore";
 
 /**
  * Keeps every screen fresh WITHOUT a manual page reload. Three layers:
@@ -48,6 +49,9 @@ export default function DataSync() {
         useAuthStore.getState().fetchUsers();
       }
     };
+    const refreshShifts = () => {
+      if (getToken()) useShiftStore.getState().hydrate({ silent: true });
+    };
 
     // Full sweep used by the poll. Each hydrate is a no-op when its slice is
     // still fresh (lib/cache.ts), so a sweep costs almost nothing.
@@ -57,6 +61,7 @@ export default function DataSync() {
       refreshOrders();
       refreshSettings();
       refreshUsers();
+      refreshShifts();
     };
 
     // 1. Cross-tab events → targeted refetch (someone else just changed this).
@@ -66,6 +71,7 @@ export default function DataSync() {
       else if (domain === "orders") refreshOrders();
       else if (domain === "settings") refreshSettings();
       else if (domain === "users") refreshUsers();
+      else if (domain === "shifts") refreshShifts();
     });
 
     // 2. Refocus → refresh only after a meaningful absence (debounced), so

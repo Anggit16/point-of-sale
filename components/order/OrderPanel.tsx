@@ -19,11 +19,13 @@ import { useInventoryStore } from "@/store/useInventoryStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useOrderStore, type Order } from "@/store/useOrderStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { currentOpenShift, useShiftStore } from "@/store/useShiftStore";
 import { formatCurrency, dueRounded } from "@/lib/format";
 import { printOrderReceipt } from "@/lib/receipt";
 import CartItem from "./CartItem";
 import CartSummary from "./CartSummary";
 import CashDialog from "./CashDialog";
+import OpenShiftDialog from "@/components/shift/OpenShiftDialog";
 
 /**
  * Right panel: current order / cart.
@@ -58,6 +60,8 @@ export default function OrderPanel({
   const [chargeError, setChargeError] = useState("");
   // Cash only: the tender dialog is open and waiting for "money received".
   const [cashOpen, setCashOpen] = useState(false);
+  // No shift open yet — the open-shift popup is waiting for a float.
+  const [shiftPrompt, setShiftPrompt] = useState(false);
 
   const totals = cartTotals(cart, discountPct, settings.taxPct / 100);
   // Due floored to the nearest 100 (payment rounding, all methods) so the
@@ -110,6 +114,15 @@ export default function OrderPanel({
 
   const handleCharge = async () => {
     if (cart.length === 0 || charging) return;
+    // Money only moves INSIDE a shift — no open shift → ask for the drawer
+    // float first, then the same charge continues automatically.
+    if (!currentOpenShift(useShiftStore.getState())) {
+      await useShiftStore.getState().hydrate({ silent: true });
+      if (!currentOpenShift(useShiftStore.getState())) {
+        setShiftPrompt(true);
+        return;
+      }
+    }
     // Cash stops at the tender dialog; card charges straight through.
     if (paymentMethod === "cash" && !cashOpen) {
       setChargeError("");
@@ -250,6 +263,19 @@ export default function OrderPanel({
             error={chargeError}
             onConfirm={handleCashConfirm}
             onCancel={handleCashCancel}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* No open shift → open one before any money moves */}
+      <AnimatePresence>
+        {shiftPrompt && !receipt && (
+          <OpenShiftDialog
+            onOpened={() => {
+              setShiftPrompt(false);
+              void handleCharge();
+            }}
+            onCancel={() => setShiftPrompt(false)}
           />
         )}
       </AnimatePresence>

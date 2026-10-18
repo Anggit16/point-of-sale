@@ -40,14 +40,18 @@ class AuthController extends Controller
         ]);
     }
 
+    /**
+     * POST /api/register — ADMIN ONLY (auth:sanctum + admin middleware).
+     *
+     * Account creation used to rely on the UI guard alone; the route itself
+     * is now privileged. Passwords must be at least 8 characters.
+     */
     public function register(Request $request): JsonResponse
     {
-        // Admin-only account creation is enforced client-side for the demo;
-        // in production this must be enforced here too.
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'username' => ['required', 'string', 'max:255', 'unique:users,username'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string', 'min:8'],
             'role' => ['sometimes', Rule::in(['admin', 'cashier'])],
         ]);
 

@@ -13,7 +13,7 @@
 const CHANNEL_NAME = "vendly-sync";
 const STORAGE_KEY = "vendly-sync-ping";
 
-export type Domain = "products" | "orders" | "settings" | "users";
+export type Domain = "products" | "orders" | "settings" | "users" | "shifts";
 
 type Listener = (domain: Domain) => void;
 
@@ -26,7 +26,8 @@ function handleMessage(domain: unknown) {
     domain === "products" ||
     domain === "orders" ||
     domain === "settings" ||
-    domain === "users"
+    domain === "users" ||
+    domain === "shifts"
   ) {
     listeners.forEach((listener) => listener(domain));
   }

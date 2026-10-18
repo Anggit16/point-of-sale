@@ -24,6 +24,14 @@ function assert(cond, label) {
   }
 }
 
+// Real wall-clock pause. Shift timestamps are second-precision, so the
+// open / sale / close events below must straddle a second boundary for the
+// window math (created_at >= opened_at, created_at < closed_at) to be
+// observable. ~1.1s guarantees each event lands in its own second.
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 (async () => {
   // 1. Wrong password
   let r = await req("/login", {
@@ -277,6 +285,85 @@ function assert(cond, label) {
     `cashier void allowed (status ${resVoidKasir.status}, order ${cashierVoidId} -> ${cashierVoidBody.order?.status})`);
   assert(p1AfterCashierVoid === p1BeforeCashierVoid + 1,
     `cashier void restored stock (p1 ${p1BeforeCashierVoid} -> ${p1AfterCashierVoid})`);
+
+  // 9c. SHIFT LIFECYCLE — open, double-open rejected, close computes the
+  //     Z-report from the orders created inside the window, double-close
+  //     rejected, and cashiers may open/close too (daily drawer work).
+  //     Sleep first so opened_at lands AFTER every setup order above
+  //     (second-precision timestamps would otherwise sweep them in).
+  await sleep(1100);
+  r = await req("/shifts", { method: "POST", body: { openingFloat: 100000 } });
+  assert(r.status === 201 && r.data.shift?.status === "open" && r.data.shift?.openingFloat === 100000,
+    `POST /shifts opens shift #${r.data.shift?.id} with float 100000 (status ${r.status})`);
+  const openShiftId = r.data.shift?.id;
+  r = await req("/shifts", { method: "POST", body: { openingFloat: 50000 } });
+  assert(r.status === 422, `second open rejected while a shift is active (status ${r.status})`);
+
+  // A cash sale inside the window — its total enters the drawer. Sleep so
+  // it lands in a later second than opened_at (clearing the >= boundary).
+  await sleep(1100);
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p1.id, name: p1.name, price: p1.price, qty: 1 }],
+      discountPct,
+      taxRate,
+      paymentMethod: "cash",
+      amountPaid: dueQty1,
+    },
+  });
+  const shiftSaleId = r.data.order?.id;
+  const shiftSaleTotal = r.data.order?.total;
+  assert(r.status === 201 && !!shiftSaleId,
+    `cash sale ${shiftSaleId} created inside the shift window (total ${shiftSaleTotal})`);
+
+  // Close with the exact expected count: opening float + the sale's total.
+  // Sleep so closed_at lands after the sale (clearing the < boundary).
+  await sleep(1100);
+  r = await req(`/shifts/${openShiftId}/close`, {
+    method: "POST",
+    body: { countedCash: 100000 + shiftSaleTotal, note: "test close" },
+  });
+  const z = r.data.shift ?? {};
+  assert(
+    r.status === 200 &&
+      z.cashIn === shiftSaleTotal &&
+      z.refunds === 0 &&
+      z.cardTotal === 0 &&
+      z.expectedCash === 100000 + shiftSaleTotal &&
+      z.countedCash === 100000 + shiftSaleTotal &&
+      z.difference === 0 &&
+      z.note === "test close" &&
+      z.status === "closed",
+    `Z-report snapshot exact (expected ${z.expectedCash} == counted, diff ${z.difference}, status ${r.status})`);
+  r = await req(`/shifts/${openShiftId}/close`, { method: "POST", body: { countedCash: 0 } });
+  assert(r.status === 422, `second close rejected (status ${r.status})`);
+
+  // Cashiers open & close too — it's daily cashier work, not an admin right.
+  // Sleep so shift #2 opens after the probe order (no cross-shift double count).
+  await sleep(1100);
+  const adminToken = token;
+  token = kasirToken;
+  r = await req("/shifts", { method: "POST", body: { openingFloat: 20000 } });
+  assert(r.status === 201 && r.data.shift?.status === "open",
+    `cashier opens a shift (status ${r.status})`);
+  const kasirShiftId = r.data.shift?.id;
+  r = await req(`/shifts/${kasirShiftId}/close`, { method: "POST", body: { countedCash: 20000 } });
+  assert(r.status === 200 && r.data.shift?.difference === 0,
+    `cashier closes balanced (status ${r.status}, diff ${r.data.shift?.difference})`);
+  token = adminToken;
+
+  // History lists every shift, newest first.
+  r = await req("/shifts");
+  assert(r.status === 200 && (r.data.shifts?.length ?? 0) >= 2 && r.data.shifts[0].status === "closed",
+    `GET /shifts returns ${r.data.shifts?.length ?? 0} shifts (latest closed)`);
+
+  // Give back the stock the shift-window probe consumed.
+  await req(`/products/${p1.id}/stock`, { method: "POST", body: { delta: 1 } });
+  const p1End = (await req("/products")).data.products.find((p) => p.id === p1.id).stock;
+  assert(p1End === stockBefore, `catalog left as found after shift tests (p1 ${p1End} == ${stockBefore})`);
 
   // 10. Logout
   r = await req("/logout", { method: "POST" });

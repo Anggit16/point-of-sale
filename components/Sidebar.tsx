@@ -12,6 +12,7 @@ import {
   Settings,
   Store,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { useAuthStore, type Role } from "@/store/useAuthStore";
@@ -31,6 +32,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Inventory", icon: Package, href: "/inventory", roles: ["admin"] },
   { label: "Reports", icon: BarChart3, href: "/reports", roles: ["admin", "cashier"] },
   { label: "Transactions", icon: Receipt, href: "/transactions", roles: ["admin", "cashier"] },
+  { label: "Shift", icon: Wallet, href: "/shift", roles: ["admin", "cashier"] },
   { label: "Users", icon: Users, href: "/users", roles: ["admin"] },
   { label: "Settings", icon: Settings, href: "/settings", roles: ["admin"] },
 ];
