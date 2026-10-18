@@ -1,0 +1,241 @@
+/* E2E smoke test for the Laravel API (run: node scripts/api-test.js) */
+const API = "http://localhost:8000/api";
+let token = "";
+
+async function req(path, { method = "GET", body } = {}) {
+  const res = await fetch(`${API}${path}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+function assert(cond, label) {
+  if (cond) console.log(`PASS  ${label}`);
+  else {
+    console.log(`FAIL  ${label}`);
+    process.exitCode = 1;
+  }
+}
+
+(async () => {
+  // 1. Wrong password
+  let r = await req("/login", {
+    method: "POST",
+    body: { username: "admin", password: "wrong" },
+  });
+  assert(r.status === 422 || r.status === 401, "login rejects wrong password");
+
+  // 2. Correct login
+  r = await req("/login", {
+    method: "POST",
+    body: { username: "admin", password: "admin123" },
+  });
+  assert(r.status === 200 && !!r.data.token, "login returns token");
+  token = r.data.token;
+  assert(r.data.user?.role === "admin", "login returns admin user");
+
+  // 3. /me
+  r = await req("/me");
+  assert(r.status === 200 && r.data.user?.username === "admin", "GET /me returns user");
+
+  // 4. Products
+  r = await req("/products");
+  assert(r.status === 200 && Array.isArray(r.data.products) && r.data.products.length > 0,
+    `GET /products returns ${r.data.products?.length ?? 0} products`);
+  const p1 = r.data.products.find((p) => p.stock >= 2) ?? r.data.products[0];
+  const stockBefore = p1.stock;
+  // Second product for the card-flow check (keeps p1's cash assertions clean).
+  const p2 = r.data.products.find((p) => p.id !== p1.id && p.stock >= 1) ?? r.data.products[1];
+  const p2StockBefore = p2.stock;
+
+  // 5. Settings
+  r = await req("/settings");
+  assert(r.status === 200 && typeof r.data.settings?.taxPct === "number",
+    `GET /settings taxPct=${r.data.settings?.taxPct}`);
+
+  // 5b. Update settings with the FULL form payload — exactly what the browser
+  // sends (empty address/phone become null via ConvertEmptyStringsToNull).
+  // Regression: without 'nullable' these 422'd and every save silently failed,
+  // so the tax rate could never be changed from the UI.
+  const newTax = 11;
+  const fullForm = {
+    storeName: "Vendly Store",
+    tagline: "Point of Sale",
+    address: "",
+    phone: "",
+    taxPct: newTax,
+    receiptFooter: "Thank you for your purchase!",
+  };
+  r = await req("/settings", { method: "PUT", body: fullForm });
+  assert(r.status === 200 && r.data.settings?.taxPct === newTax,
+    `FULL-FORM PUT /settings taxPct -> ${r.data.settings?.taxPct} (status ${r.status})`);
+  r = await req("/settings");
+  assert(r.data.settings?.taxPct === newTax,
+    `taxPct persisted after reload (${r.data.settings?.taxPct})`);
+  assert(r.data.settings?.address === "",
+    `empty address accepted and returned as "" (got ${JSON.stringify(r.data.settings?.address)})`);
+
+  // 5c. The system is IDR-only: the currency setting & conversion were
+  //     removed entirely, so the API must never expose the field again.
+  assert(!("currency" in (r.data.settings ?? {})),
+    "GET /settings no longer exposes a currency field");
+  assert(!("lastConversion" in (r.data.settings ?? {})),
+    "GET /settings no longer exposes a lastConversion field");
+
+  // 6. Create a CASH order with a 13% discount — chosen so the exact total
+  //    (...80) is NOT a multiple of 100 and CASH ROUNDING must kick in.
+  const qty = Math.min(2, stockBefore);
+  const discountPct = 13;
+  const taxRate = 0.1;
+  // Cash REQUIRES a tendered amount — pick a round note covering the total.
+  const tender = Math.ceil((p1.price * qty * (1 - discountPct / 100) * (1 + taxRate) + 0.01) / 10000) * 10000;
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p1.id, name: p1.name, price: p1.price, qty }],
+      discountPct,
+      taxRate,
+      paymentMethod: "cash",
+      amountPaid: tender,
+    },
+  });
+  assert(r.status === 201 && !!r.data.order?.id,
+    `POST /orders created ${r.data.order?.id ?? "(none)"}`);
+
+  // 6b. The server must compute & persist the discount (regression: the old
+  // frontend sent "discount" (amount) but the API only understands
+  // "discountPct", so every order was saved with discount = 0).
+  const o = r.data.order ?? {};
+  const expectedSubtotal = p1.price * qty;
+  const expectedDiscount = expectedSubtotal * (discountPct / 100);
+  const expectedExact = (expectedSubtotal - expectedDiscount) * (1 + taxRate);
+  // Mirror of cashRounded() in lib/format.ts / OrderController::store.
+  const expectedDue = Math.floor(Math.round(expectedExact) / 100) * 100;
+  assert(Math.abs(o.subtotal - expectedSubtotal) < 0.01,
+    `subtotal ${o.subtotal} == expected ${expectedSubtotal.toFixed(2)}`);
+  assert(Math.abs(o.discount - expectedDiscount) < 0.01,
+    `discount ${o.discount} == expected ${expectedDiscount.toFixed(2)} (${discountPct}% off)`);
+  // Cash rounding: due floored to the nearest 100 (exact 38.280 -> 38.200).
+  assert(Math.abs(o.total - expectedDue) < 0.01,
+    `cash total ${o.total} == floor(exact ${expectedExact.toFixed(2)}) -> ${expectedDue}`);
+  assert(o.total % 100 === 0,
+    `cash total ${o.total} is a multiple of 100`);
+
+  // 6c. Cash tender: the change comes from the SERVER's own rounded due.
+  assert(r.data.order?.amountPaid === tender &&
+    Math.abs(r.data.order.change - (tender - o.total)) < 0.011,
+    `cash change = tender - rounded due (paid ${tender}, change ${r.data.order?.change}, due ${o.total})`);
+
+  // Due for a qty-1 line of p1 at the same discount & tax (used by 6d & 7b —
+  // the orders above used `qty` items, these probes use just one).
+  const dueQty1 = Math.floor(
+    Math.round(p1.price * (1 - discountPct / 100) * (1 + taxRate)) / 100,
+  ) * 100;
+
+  // 6d. Paying less than the ROUNDED due must 422 with a clear message (order
+  //     NOT saved, stock NOT touched — rejected before any mutation sticks).
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p1.id, name: p1.name, price: p1.price, qty: 1 }],
+      discountPct,
+      taxRate,
+      paymentMethod: "cash",
+      amountPaid: dueQty1 - 100,
+    },
+  });
+  assert(r.status === 422,
+    `amountPaid ${dueQty1 - 100} below rounded due ${dueQty1} rejected (status ${r.status})`);
+
+  // 6e. Card is rounded down too — rounding applies to EVERY payment method
+  //     (exact 44.550 -> due 44.500); paid = due, change = 0.
+  const expectedCard = p2.price * 0.9 * 1.1;
+  const expectedCardDue = Math.floor(Math.round(expectedCard) / 100) * 100;
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p2.id, name: p2.name, price: p2.price, qty: 1 }],
+      discountPct: 10,
+      taxRate: 0.1,
+      paymentMethod: "card",
+    },
+  });
+  assert(r.status === 201 && r.data.order?.amountPaid === r.data.order?.total && r.data.order?.change === 0,
+    `card order paid=total & change=0 (status ${r.status}, paid ${r.data.order?.amountPaid}, change ${r.data.order?.change})`);
+  assert(Math.abs(r.data.order?.total - expectedCardDue) < 0.011 && r.data.order?.total % 100 === 0,
+    `card total ${r.data.order?.total} == floor(exact ${expectedCard}) -> ${expectedCardDue} (rounding applies to all methods)`);
+
+  // 7. Stock decremented?
+  r = await req("/products");
+  const p1After = r.data.products.find((p) => p.id === p1.id);
+  assert(p1After.stock === stockBefore - qty,
+    `stock decremented ${stockBefore} -> ${p1After.stock} (expected ${stockBefore - qty})`);
+
+  // 7b. A cash tender BETWEEN the rounded due and the exact total is VALID —
+  //     cash rounding lowered the bar; the gap comes back as change.
+  const inBetween = dueQty1 + 50;
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p1.id, name: p1.name, price: p1.price, qty: 1 }],
+      discountPct,
+      taxRate,
+      paymentMethod: "cash",
+      amountPaid: inBetween,
+    },
+  });
+  assert(r.status === 201 && r.data.order?.change === 50,
+    `tender ${inBetween} (rounded due ${dueQty1} + 50) accepted, change ${r.data.order?.change} (status ${r.status})`);
+
+  // 8. Orders list includes the new order
+  r = await req("/orders");
+  assert(r.status === 200 && r.data.orders.length > 0,
+    `GET /orders returns ${r.data.orders?.length ?? 0} orders`);
+
+  // 8b. Give back the stock ALL checkouts consumed (cash on p1: qty + the
+  //     rounding probe in 7b; card on p2), so repeated runs never drain the
+  //     demo catalog dry.
+  await req(`/products/${p1.id}/stock`, { method: "POST", body: { delta: qty + 1 } });
+  const restoreRes = await req(`/products/${p2.id}/stock`, { method: "POST", body: { delta: 1 } });
+  const productsAfter = (await req("/products")).data.products;
+  const p1Restored = productsAfter.find((x) => x.id === p1.id).stock;
+  const p2Restored = productsAfter.find((x) => x.id === p2.id).stock;
+  assert(restoreRes.status === 200 && p1Restored === stockBefore && p2Restored === p2StockBefore,
+    `stock restored (p1 ${stockBefore - qty - 1} -> ${p1Restored}, p2 ${p2StockBefore - 1} -> ${p2Restored})`);
+
+  // 9. Cashier cannot list users
+  let r2 = await req("/login", {
+    method: "POST",
+    body: { username: "kasir", password: "kasir123" },
+  });
+  const kasirToken = r2.data.token;
+  const resUsers = await fetch(`${API}/users`, {
+    headers: { Accept: "application/json", Authorization: `Bearer ${kasirToken}` },
+  });
+  assert(resUsers.status === 403, "cashier gets 403 on GET /users");
+
+  // 10. Logout
+  r = await req("/logout", { method: "POST" });
+  assert(r.status === 200 || r.status === 204, "logout succeeds");
+
+  // Restore the demo tax rate (admin session was just logged out, reuse token).
+  token = (await req("/login", { method: "POST", body: { username: "admin", password: "admin123" } })).data.token;
+  await req("/settings", { method: "PUT", body: { ...fullForm, taxPct: 10 } });
+
+  console.log(process.exitCode ? "\n=== SOME TESTS FAILED ===" : "\n=== ALL TESTS PASSED ===");
+})();

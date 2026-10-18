@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+  body {
+    @apply bg-gray-50 text-slate-900;
+  }
+}
+
+@layer utilities {
+  /* Hide scrollbars on the horizontal chip row */
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Slim, subtle scrollbar for the cart list */
+  .scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: theme("colors.slate.200") transparent;
+  }
+  .scrollbar-slim::-webkit-scrollbar {
+    width: 6px;
+  }
+  .scrollbar-slim::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-slate-200;
+  }
+}

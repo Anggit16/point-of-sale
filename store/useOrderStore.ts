@@ -1,0 +1,109 @@
+"use client";
+
+import { create } from "zustand";
+import { apiFetch } from "@/lib/api";
+import { isFresh, markFetched } from "@/lib/cache";
+import { emitDomainChange } from "@/lib/sync";
+import { useInventoryStore } from "./useInventoryStore";
+
+export interface OrderLine {
+  productId: string;
+  name: string;
+  price: number;
+  qty: number;
+}
+
+/**
+ * Payload sent to POST /api/orders. The server recomputes subtotal, discount,
+ * tax and total from the product prices + discountPct, so the client only
+ * sends what it knows: the lines, the discount percentage and the tax rate.
+ */
+export interface PlaceOrderInput {
+  customerName: string;
+  cashier: string;
+  lines: OrderLine[];
+  /** Discount percentage (0-100). The server turns this into an amount. */
+  discountPct: number;
+  paymentMethod: "cash" | "card";
+  taxRate: number;
+  /**
+   * Cash only: the money handed over. The server validates it against its
+   * own recomputed total and derives the change itself.
+   */
+  amountPaid?: number;
+}
+
+export interface Order {
+  id: string;
+  customerName: string;
+  lines: OrderLine[];
+  subtotal: number;
+  discount: number;
+  tax: number;
+  taxRate: number;
+  total: number;
+  /** Money received (card orders: equals total). */
+  amountPaid: number;
+  /** Change handed back (card orders: 0). */
+  change: number;
+  paymentMethod: "cash" | "card";
+  cashier: string;
+  createdAt: string;
+}
+
+interface OrderState {
+  orders: Order[];
+  loading: boolean;
+  /**
+   * Load order history. Skips the network when data is still fresh (< 30s).
+   * Pass `force: true` right after a checkout so the new order shows up.
+   */
+  hydrate: (options?: { silent?: boolean; force?: boolean }) => Promise<void>;
+  /**
+   * Create an order on the server. Resolves with the AUTHORITATIVE order
+   * (server-computed totals + real order code) so callers can show it in a
+   * receipt without re-deriving anything.
+   */
+  placeOrder: (input: PlaceOrderInput) => Promise<{ ok: boolean; error?: string; order?: Order }>;
+}
+
+export const useOrderStore = create<OrderState>()((set, get) => ({
+  orders: [],
+  loading: false,
+
+  hydrate: async (options) => {
+    const silent = options?.silent ?? false;
+    // Fresh data → nothing to do (navigation stays instant).
+    if (options?.force !== true && isFresh("orders")) return;
+
+    if (!silent) set({ loading: true });
+    try {
+      const data = await apiFetch<{ orders: Order[] }>("/orders");
+      set({ orders: data.orders, loading: false });
+      markFetched("orders");
+    } catch {
+      set({ loading: false });
+    }
+  },
+
+  placeOrder: async (input) => {
+    try {
+      const data = await apiFetch<{ order: Order }>("/orders", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+      // The server decremented stock inside the same transaction, so refresh
+      // BOTH slices — forced, because the cache would otherwise skip them
+      // (the new order / lower stock would not appear until TTL expiry).
+      await Promise.all([
+        get().hydrate({ force: true }),
+        useInventoryStore.getState().hydrate({ silent: true, force: true }),
+      ]);
+      emitDomainChange("orders");
+      emitDomainChange("products");
+      return { ok: true, order: data.order };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Failed" };
+    }
+  },
+}));
