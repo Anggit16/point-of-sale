@@ -44,12 +44,17 @@ export default function CloseShiftDialog({
 
   // Mirror of ShiftController::close: cash orders CREATED inside the window
   // (any status) enter the drawer; cash orders VOIDED inside the window
-  // (whenever created) left it again; card = active orders, informational.
+  // (whenever created) left it again. Card and QRIS are cashless — active
+  // orders only, reported separately — and totalSales combines every ACTIVE
+  // order in the window (cash + card + QRIS), the same grand total the server
+  // snapshots. None of card/QRIS/totalSales ever touches the drawer.
   const preview = useMemo(() => {
     const start = new Date(shift.openedAt).getTime();
     let cashIn = 0;
     let refunds = 0;
     let card = 0;
+    let qris = 0;
+    let totalSales = 0;
     for (const order of orders) {
       const created = new Date(order.createdAt).getTime();
       const voided =
@@ -57,11 +62,22 @@ export default function CloseShiftDialog({
       const refundHere = order.paymentMethod === "cash" && voided !== null && voided >= start;
       if (created >= start) {
         if (order.paymentMethod === "cash") cashIn += order.total;
-        else if (order.status !== "void") card += order.total;
+        if (order.status !== "void") {
+          if (order.paymentMethod === "card") card += order.total;
+          else if (order.paymentMethod === "qris") qris += order.total;
+          totalSales += order.total;
+        }
       }
       if (refundHere) refunds += order.total;
     }
-    return { cashIn, refunds, card, expected: shift.openingFloat + cashIn - refunds };
+    return {
+      cashIn,
+      refunds,
+      card,
+      qris,
+      totalSales,
+      expected: shift.openingFloat + cashIn - refunds,
+    };
   }, [orders, shift]);
 
   const value = Number(counted);
@@ -159,6 +175,28 @@ export default function CloseShiftDialog({
                   {formatCurrency(Math.abs(done.difference ?? 0))}
                 </span>
               </div>
+
+              {/* Cashless sales + combined takings — from the server snapshot */}
+              <div className="mt-2 space-y-1.5 border-t border-slate-200 pt-2">
+                <div className="flex justify-between text-slate-500">
+                  <span>Card (non-cash)</span>
+                  <span className="font-bold tabular-nums text-slate-800">
+                    {formatCurrency(done.cardTotal ?? 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-500">
+                  <span>QRIS (non-cash)</span>
+                  <span className="font-bold tabular-nums text-slate-800">
+                    {formatCurrency(done.qrTotal ?? 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-dashed border-slate-200 pt-2 font-extrabold text-slate-800">
+                  <span>Total sales</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(done.totalSales ?? 0)}
+                  </span>
+                </div>
+              </div>
             </div>
 
             <div className="flex gap-2">
@@ -207,7 +245,8 @@ export default function CloseShiftDialog({
               </button>
             </div>
 
-            {/* Breakdown preview */}
+            {/* Breakdown preview — drawer reconciliation (cash only), then the
+                cashless sales + combined takings the server also snapshots. */}
             <div className="space-y-1.5 rounded-2xl bg-slate-50 p-4 text-sm">
               <div className="flex justify-between text-slate-500">
                 <span>Opening float</span>
@@ -228,8 +267,34 @@ export default function CloseShiftDialog({
                 </span>
               </div>
               <div className="flex justify-between border-t border-dashed border-slate-200 pt-2 font-bold text-slate-800">
-                <span>Expected</span>
+                <span>Expected in drawer</span>
                 <span className="tabular-nums">{formatCurrency(preview.expected)}</span>
+              </div>
+
+              {/* Non-cash sales + combined takings — never in the drawer. */}
+              <div className="mt-2 space-y-1.5 border-t border-slate-200 pt-2">
+                <div className="flex justify-between text-slate-500">
+                  <span>Card (non-cash)</span>
+                  <span className="tabular-nums text-slate-700">
+                    {formatCurrency(preview.card)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-500">
+                  <span>QRIS (non-cash)</span>
+                  <span className="tabular-nums text-slate-700">
+                    {formatCurrency(preview.qris)}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-dashed border-slate-200 pt-2 font-bold text-slate-800">
+                  <span>Total sales</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(preview.totalSales)}
+                  </span>
+                </div>
+                <p className="text-[11px] leading-snug text-slate-400">
+                  Total sales = cash + card + QRIS. Card & QRIS are cashless —
+                  they never enter the drawer.
+                </p>
               </div>
             </div>
 

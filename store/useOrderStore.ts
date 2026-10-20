@@ -24,7 +24,7 @@ export interface PlaceOrderInput {
   lines: OrderLine[];
   /** Discount percentage (0-100). The server turns this into an amount. */
   discountPct: number;
-  paymentMethod: "cash" | "card";
+  paymentMethod: "cash" | "card" | "qris";
   taxRate: number;
   /**
    * Cash only: the money handed over. The server validates it against its
@@ -42,11 +42,11 @@ export interface Order {
   tax: number;
   taxRate: number;
   total: number;
-  /** Money received (card orders: equals total). */
+  /** Money received (card & QRIS orders: equals total). */
   amountPaid: number;
-  /** Change handed back (card orders: 0). */
+  /** Change handed back (card & QRIS orders: 0). */
   change: number;
-  paymentMethod: "cash" | "card";
+  paymentMethod: "cash" | "card" | "qris";
   cashier: string;
   /** "active", or "void" once an admin cancels the order (kept for audit). */
   status: "active" | "void";

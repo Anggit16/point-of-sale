@@ -9,6 +9,7 @@ import {
   Hash,
   Loader2,
   Printer,
+  QrCode,
   User,
 } from "lucide-react";
 import type { Order } from "@/store/useOrderStore";
@@ -106,17 +107,25 @@ export default function OrderDetailModal({
             <span
               className={cn(
                 "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold",
-                order.paymentMethod === "card"
-                  ? "bg-blue-50 text-blue-700"
-                  : "bg-emerald-50 text-emerald-700",
+                order.paymentMethod === "qris"
+                  ? "bg-violet-50 text-violet-700"
+                  : order.paymentMethod === "card"
+                    ? "bg-blue-50 text-blue-700"
+                    : "bg-emerald-50 text-emerald-700",
               )}
             >
-              {order.paymentMethod === "card" ? (
+              {order.paymentMethod === "qris" ? (
+                <QrCode className="h-3 w-3" />
+              ) : order.paymentMethod === "card" ? (
                 <CreditCard className="h-3 w-3" />
               ) : (
                 <Banknote className="h-3 w-3" />
               )}
-              {order.paymentMethod === "card" ? "Card" : "Cash"}
+              {order.paymentMethod === "qris"
+                ? "QRIS"
+                : order.paymentMethod === "card"
+                  ? "Card"
+                  : "Cash"}
             </span>
           </div>
         </div>

@@ -9,7 +9,9 @@ import {
   Download,
   Loader2,
   Printer,
+  QrCode,
   Receipt,
+  TrendingUp,
   Wallet,
 } from "lucide-react";
 import AuthGuard from "@/components/AuthGuard";
@@ -60,26 +62,39 @@ export default function ShiftPage() {
 
   // Live running totals for the open shift — the same window rules the
   // server applies when closing (created-in-window cash, voided-in-window
-  // refunds, active card).
+  // refunds, active card & QRIS, active sales for the combined total).
   const running = useMemo(() => {
     if (!openShift) return null;
     const start = new Date(openShift.openedAt).getTime();
     let cashIn = 0;
     let refunds = 0;
     let card = 0;
+    let qris = 0;
+    let totalSales = 0;
     for (const order of orders) {
       const created = new Date(order.createdAt).getTime();
       const voided =
         order.voidedAt != null ? new Date(order.voidedAt).getTime() : null;
       if (created >= start) {
         if (order.paymentMethod === "cash") cashIn += order.total;
-        else if (order.status !== "void") card += order.total;
+        if (order.status !== "void") {
+          if (order.paymentMethod === "card") card += order.total;
+          else if (order.paymentMethod === "qris") qris += order.total;
+          totalSales += order.total;
+        }
       }
       if (order.paymentMethod === "cash" && voided !== null && voided >= start) {
         refunds += order.total;
       }
     }
-    return { cashIn, refunds, card, expected: openShift.openingFloat + cashIn - refunds };
+    return {
+      cashIn,
+      refunds,
+      card,
+      qris,
+      totalSales,
+      expected: openShift.openingFloat + cashIn - refunds,
+    };
   }, [openShift, orders]);
 
   const exportHistory = () => {
@@ -99,6 +114,8 @@ export default function ShiftPage() {
         "Cash in",
         "Cash refunds",
         "Card",
+        "QRIS",
+        "Total sales",
         "Expected",
         "Counted",
         "Difference",
@@ -114,6 +131,8 @@ export default function ShiftPage() {
           s.cashIn ?? "",
           s.refunds ?? "",
           s.cardTotal ?? "",
+          s.qrTotal ?? "",
+          s.totalSales ?? "",
           s.expectedCash ?? "",
           s.countedCash ?? "",
           s.difference ?? "",
@@ -188,7 +207,7 @@ export default function ShiftPage() {
                 </div>
 
                 {/* Running totals */}
-                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                   <div className="rounded-xl bg-slate-50 p-3">
                     <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                       Opening float
@@ -219,6 +238,22 @@ export default function ShiftPage() {
                     </p>
                     <p className="mt-1 text-sm font-extrabold tabular-nums text-slate-800">
                       {formatCurrency(running?.card ?? 0)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 p-3">
+                    <p className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      <QrCode className="h-3 w-3" /> QRIS
+                    </p>
+                    <p className="mt-1 text-sm font-extrabold tabular-nums text-slate-800">
+                      {formatCurrency(running?.qris ?? 0)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-blue-50 p-3">
+                    <p className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-blue-500">
+                      <TrendingUp className="h-3 w-3" /> Total sales
+                    </p>
+                    <p className="mt-1 text-sm font-extrabold tabular-nums text-blue-700">
+                      {formatCurrency(running?.totalSales ?? 0)}
                     </p>
                   </div>
                 </div>

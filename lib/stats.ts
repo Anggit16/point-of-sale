@@ -39,6 +39,7 @@ export interface OrderSummary {
   avgTransaction: number;
   cashTotal: number;
   cardTotal: number;
+  qrisTotal: number;
   productStats: ProductStat[];
 }
 
@@ -58,6 +59,9 @@ export function summarizeOrders(orders: Order[]): OrderSummary {
     .reduce((sum, o) => sum + o.total, 0);
   const cardTotal = sales
     .filter((o) => o.paymentMethod === "card")
+    .reduce((sum, o) => sum + o.total, 0);
+  const qrisTotal = sales
+    .filter((o) => o.paymentMethod === "qris")
     .reduce((sum, o) => sum + o.total, 0);
 
   const byProduct = new Map<string, ProductStat>();
@@ -79,6 +83,7 @@ export function summarizeOrders(orders: Order[]): OrderSummary {
     avgTransaction,
     cashTotal,
     cardTotal,
+    qrisTotal,
     productStats,
   };
 }

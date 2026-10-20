@@ -1,7 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import { motion } from "framer-motion";
-import { Banknote, CreditCard, Loader2 } from "lucide-react";
+import { Banknote, CreditCard, Loader2, QrCode } from "lucide-react";
 import { cartTotals, usePosStore } from "@/store/usePosStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { formatCurrency, dueRounded } from "@/lib/format";
@@ -10,6 +11,7 @@ import { cn } from "@/lib/utils";
 const PAYMENT_METHODS = [
   { id: "card", label: "Card", icon: CreditCard },
   { id: "cash", label: "Cash", icon: Banknote },
+  { id: "qris", label: "QRIS", icon: QrCode },
 ] as const;
 
 /**
@@ -31,6 +33,23 @@ export default function CartSummary({
   const setDiscountPct = usePosStore((s) => s.setDiscountPct);
   const setPaymentMethod = usePosStore((s) => s.setPaymentMethod);
   const settings = useSettingsStore((s) => s.settings);
+  const discountEnabled = settings.discountEnabled;
+  const discountPresets = settings.discountPresets;
+
+  // The discount is ADMIN-managed: keep the selected value valid. If discounts
+  // are turned off (or the chosen preset was removed), fall back to "None" so
+  // the POS never holds a rate the server would reject.
+  useEffect(() => {
+    if (!discountEnabled && discountPct !== 0) {
+      setDiscountPct(0);
+    } else if (
+      discountEnabled &&
+      discountPct !== 0 &&
+      !discountPresets.includes(discountPct)
+    ) {
+      setDiscountPct(0);
+    }
+  }, [discountEnabled, discountPresets, discountPct, setDiscountPct]);
 
   const totals = cartTotals(cart, discountPct, settings.taxPct / 100);
   // What the cashier actually charges: every due is floored to the nearest
@@ -42,7 +61,7 @@ export default function CartSummary({
   return (
     <div className="border-t border-slate-200 bg-white px-5 py-4">
       {/* Payment method toggle */}
-      <div className="mb-4 grid grid-cols-2 gap-2">
+      <div className="mb-4 grid grid-cols-3 gap-2">
         {PAYMENT_METHODS.map((method) => (
           <button
             key={method.id}
@@ -74,35 +93,36 @@ export default function CartSummary({
             {formatCurrency(totals.tax)}
           </span>
         </div>
-        <div className="flex items-center justify-between gap-3 text-slate-500">
-          <span>Discount</span>
-          <div className="flex items-center gap-1.5">
-            {totals.discount > 0 && (
-              <span className="tabular-nums text-slate-400">
-                −{formatCurrency(totals.discount)}
-              </span>
-            )}
-            <div className="relative">
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={discountPct}
-                onChange={(e) =>
-                  setDiscountPct(
-                    Math.min(100, Math.max(0, Number(e.target.value) || 0)),
-                  )
-                }
-                placeholder="0"
-                aria-label="Discount percentage"
-                className="h-8 w-20 rounded-lg border border-slate-200 bg-slate-50 pr-7 text-right text-sm font-semibold text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-600/10"
-              />
-              <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">
-                %
-              </span>
+        {discountEnabled && (
+          <div className="flex items-start justify-between gap-3 text-slate-500">
+            <span className="pt-1">Discount</span>
+            <div className="flex flex-col items-end gap-1.5">
+              {totals.discount > 0 && (
+                <span className="tabular-nums text-slate-400">
+                  −{formatCurrency(totals.discount)}
+                </span>
+              )}
+              {/* Preset picker — a cashier can only choose an admin-defined rate. */}
+              <div className="flex flex-wrap justify-end gap-1">
+                {[0, ...discountPresets].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => setDiscountPct(pct)}
+                    className={cn(
+                      "rounded-lg border px-2 py-1 text-xs font-semibold transition",
+                      discountPct === pct
+                        ? "border-blue-600 bg-blue-600 text-white"
+                        : "border-slate-200 bg-white text-slate-500 hover:border-blue-300 hover:text-blue-600",
+                    )}
+                  >
+                    {pct === 0 ? "None" : `${pct}%`}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div className="my-3 border-t border-dashed border-slate-200" />
 
@@ -151,6 +171,8 @@ export default function CartSummary({
           <Loader2 className="h-5 w-5 animate-spin" />
         ) : paymentMethod === "cash" ? (
           <Banknote className="h-5 w-5" />
+        ) : paymentMethod === "qris" ? (
+          <QrCode className="h-5 w-5" />
         ) : (
           <CreditCard className="h-5 w-5" />
         )}

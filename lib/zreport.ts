@@ -36,6 +36,12 @@ function zreportHtml(shift: Shift, storeName: string): string {
       diff === 0 ? "strong" : "strong alert",
     ),
     row("Card total", formatCurrency(shift.cardTotal ?? 0)),
+    row("QRIS total", formatCurrency(shift.qrTotal ?? 0)),
+    row(
+      "TOTAL SALES",
+      formatCurrency(shift.totalSales ?? 0),
+      "strong",
+    ),
   ].join("");
 
   const meta = [

@@ -65,8 +65,10 @@ class ShiftController extends Controller
      *              drawer then — a same-shift cancel nets to zero, a later
      *              cancel subtracts inside THAT shift's window)
      *
-     * Card totals never touch the drawer: reported separately, active orders
-     * only. Every figure is snapshotted into the row on close.
+     * Card and QRIS totals never touch the drawer: reported separately, active
+     * orders only. total_sales is the combined takings (cash + card + QRIS,
+     * active orders) — the grand total shown in the report. Every figure is
+     * snapshotted into the row on close.
      */
     public function close(Request $request, Shift $shift): JsonResponse
     {
@@ -106,6 +108,21 @@ class ShiftController extends Controller
                 ->where('created_at', '<', $closedAt)
                 ->sum('total');
 
+            // QRIS sales in the window (active only) — cashless, like card.
+            $qrTotal = (float) Order::where('payment_method', 'qris')
+                ->where('status', '!=', 'void')
+                ->where('created_at', '>=', $open->opened_at)
+                ->where('created_at', '<', $closedAt)
+                ->sum('total');
+
+            // Combined takings: every ACTIVE order in the window regardless of
+            // method (cash + card + QRIS). This is the grand total the report
+            // shows — it deliberately does NOT touch the drawer expectation.
+            $totalSales = (float) Order::where('status', '!=', 'void')
+                ->where('created_at', '>=', $open->opened_at)
+                ->where('created_at', '<', $closedAt)
+                ->sum('total');
+
             $expected = round((float) $open->opening_float + $cashIn - $refunds, 2);
             $counted = round((float) $data['countedCash'], 2);
 
@@ -114,6 +131,8 @@ class ShiftController extends Controller
                 'cash_in' => $cashIn,
                 'refunds' => $refunds,
                 'card_total' => $cardTotal,
+                'qr_total' => $qrTotal,
+                'total_sales' => $totalSales,
                 'expected_cash' => $expected,
                 'counted_cash' => $counted,
                 'difference' => round($counted - $expected, 2),

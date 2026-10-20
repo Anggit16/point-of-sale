@@ -32,7 +32,11 @@ interface PosState {
   cart: CartLine[];
   customerId: string;
   discountPct: number; // 0–100
-  paymentMethod: "cash" | "card";
+  /**
+   * Payment method selected at the POS. All three (cash, card, qris) are sent
+   * to the backend, which validates them in OrderController.
+   */
+  paymentMethod: "cash" | "card" | "qris";
   orderId: string;
 
   /* Actions */
@@ -40,7 +44,7 @@ interface PosState {
   setCategoryId: (id: string) => void;
   setCustomerId: (id: string) => void;
   setDiscountPct: (pct: number) => void;
-  setPaymentMethod: (method: "cash" | "card") => void;
+  setPaymentMethod: (method: "cash" | "card" | "qris") => void;
   qtyInCart: (productId: string) => number;
   addToCart: (productId: string) => void;
   increment: (productId: string) => void;

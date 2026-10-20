@@ -19,6 +19,8 @@ class ShiftResource extends JsonResource
             'cashIn' => $this->cash_in !== null ? (float) $this->cash_in : null,
             'refunds' => $this->refunds !== null ? (float) $this->refunds : null,
             'cardTotal' => $this->card_total !== null ? (float) $this->card_total : null,
+            'qrTotal' => $this->qr_total !== null ? (float) $this->qr_total : null,
+            'totalSales' => $this->total_sales !== null ? (float) $this->total_sales : null,
             'expectedCash' => $this->expected_cash !== null ? (float) $this->expected_cash : null,
             'countedCash' => $this->counted_cash !== null ? (float) $this->counted_cash : null,
             'difference' => $this->difference !== null ? (float) $this->difference : null,

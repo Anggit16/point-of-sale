@@ -97,6 +97,21 @@ function sleep(ms) {
   assert(!("lastConversion" in (r.data.settings ?? {})),
     "GET /settings no longer exposes a lastConversion field");
 
+  // 5d. Discount is ADMIN-managed: turn it on with a preset list. The POS only
+  //     offers these rates, and the server rejects anything else (the money
+  //     sections below keep using 13% / 10%, both on this list).
+  const discountPresets = [10, 13, 20];
+  r = await req("/settings", {
+    method: "PUT",
+    body: { discountEnabled: true, discountPresets },
+  });
+  assert(
+    r.status === 200 &&
+      r.data.settings?.discountEnabled === true &&
+      JSON.stringify(r.data.settings?.discountPresets) === JSON.stringify(discountPresets),
+    `PUT /settings enables discount with presets [${r.data.settings?.discountPresets}] (status ${r.status})`,
+  );
+
   // 6. Create a CASH order with a 13% discount — chosen so the exact total
   //    (...80) is NOT a multiple of 100 and CASH ROUNDING must kick in.
   const qty = Math.min(2, stockBefore);
@@ -186,6 +201,30 @@ function sleep(ms) {
   assert(Math.abs(r.data.order?.total - expectedCardDue) < 0.011 && r.data.order?.total % 100 === 0,
     `card total ${r.data.order?.total} == floor(exact ${expectedCard}) -> ${expectedCardDue} (rounding applies to all methods)`);
 
+  // 6b. QRIS order — a REAL recorded order using the same non-cash money path
+  //     as card (server sets paid = total, change 0). Uses p2 like the card
+  //     probe, so section 8b must give back 2 units of p2.
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p2.id, name: p2.name, price: p2.price, qty: 1 }],
+      discountPct: 10,
+      taxRate: 0.1,
+      paymentMethod: "qris",
+    },
+  });
+  assert(
+    r.status === 201 &&
+      r.data.order?.paymentMethod === "qris" &&
+      r.data.order?.amountPaid === r.data.order?.total &&
+      r.data.order?.change === 0,
+    `qris order created & paid=total & change=0 (status ${r.status}, method ${r.data.order?.paymentMethod}, change ${r.data.order?.change})`,
+  );
+  assert(Math.abs(r.data.order?.total - expectedCardDue) < 0.011,
+    `qris total ${r.data.order?.total} == card due ${expectedCardDue} (same rounding)`);
+
   // 7. Stock decremented?
   r = await req("/products");
   const p1After = r.data.products.find((p) => p.id === p1.id);
@@ -218,15 +257,15 @@ function sleep(ms) {
     `GET /orders returns ${r.data.orders?.length ?? 0} orders`);
 
   // 8b. Give back the stock ALL checkouts consumed (cash on p1: qty + the
-  //     rounding probe in 7b; card on p2), so repeated runs never drain the
-  //     demo catalog dry.
+  //     rounding probe in 7b; card & QRIS on p2: 2 units), so repeated runs
+  //     never drain the demo catalog dry.
   await req(`/products/${p1.id}/stock`, { method: "POST", body: { delta: qty + 1 } });
-  const restoreRes = await req(`/products/${p2.id}/stock`, { method: "POST", body: { delta: 1 } });
+  const restoreRes = await req(`/products/${p2.id}/stock`, { method: "POST", body: { delta: 2 } });
   const productsAfter = (await req("/products")).data.products;
   const p1Restored = productsAfter.find((x) => x.id === p1.id).stock;
   const p2Restored = productsAfter.find((x) => x.id === p2.id).stock;
   assert(restoreRes.status === 200 && p1Restored === stockBefore && p2Restored === p2StockBefore,
-    `stock restored (p1 ${stockBefore - qty - 1} -> ${p1Restored}, p2 ${p2StockBefore - 1} -> ${p2Restored})`);
+    `stock restored (p1 ${stockBefore - qty - 1} -> ${p1Restored}, p2 ${p2StockBefore - 2} -> ${p2Restored})`);
 
   // 8c. VOID — admin cancels the 7b probe order: kept as an audit trail
   //     (status "void" + who/when) and its stock is restored. After 8b p1
@@ -319,7 +358,27 @@ function sleep(ms) {
   assert(r.status === 201 && !!shiftSaleId,
     `cash sale ${shiftSaleId} created inside the shift window (total ${shiftSaleTotal})`);
 
-  // Close with the exact expected count: opening float + the sale's total.
+  // A QRIS sale inside the same window — cashless, so it does NOT touch the
+  // drawer but DOES count into the combined total_sales. Sleep for a fresh
+  // second so it clears the >= opened_at boundary too.
+  await sleep(1100);
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p1.id, name: p1.name, price: p1.price, qty: 1 }],
+      discountPct,
+      taxRate,
+      paymentMethod: "qris",
+    },
+  });
+  const shiftQrSaleTotal = r.data.order?.total;
+  assert(r.status === 201 && r.data.order?.paymentMethod === "qris",
+    `qris sale created inside the shift window (total ${shiftQrSaleTotal}, status ${r.status})`);
+
+  // Close with the exact expected count: opening float + the CASH sale only
+  // (the QRIS sale is cashless and never enters the drawer).
   // Sleep so closed_at lands after the sale (clearing the < boundary).
   await sleep(1100);
   r = await req(`/shifts/${openShiftId}/close`, {
@@ -332,12 +391,14 @@ function sleep(ms) {
       z.cashIn === shiftSaleTotal &&
       z.refunds === 0 &&
       z.cardTotal === 0 &&
+      z.qrTotal === shiftQrSaleTotal &&
+      z.totalSales === shiftSaleTotal + shiftQrSaleTotal &&
       z.expectedCash === 100000 + shiftSaleTotal &&
       z.countedCash === 100000 + shiftSaleTotal &&
       z.difference === 0 &&
       z.note === "test close" &&
       z.status === "closed",
-    `Z-report snapshot exact (expected ${z.expectedCash} == counted, diff ${z.difference}, status ${r.status})`);
+    `Z-report snapshot exact (cashIn ${z.cashIn}, qr ${z.qrTotal}, totalSales ${z.totalSales}, expected ${z.expectedCash} == counted, diff ${z.difference}, status ${r.status})`);
   r = await req(`/shifts/${openShiftId}/close`, { method: "POST", body: { countedCash: 0 } });
   assert(r.status === 422, `second close rejected (status ${r.status})`);
 
@@ -360,18 +421,58 @@ function sleep(ms) {
   assert(r.status === 200 && (r.data.shifts?.length ?? 0) >= 2 && r.data.shifts[0].status === "closed",
     `GET /shifts returns ${r.data.shifts?.length ?? 0} shifts (latest closed)`);
 
-  // Give back the stock the shift-window probe consumed.
-  await req(`/products/${p1.id}/stock`, { method: "POST", body: { delta: 1 } });
-  const p1End = (await req("/products")).data.products.find((p) => p.id === p1.id).stock;
+  // Give back the stock the shift-window probes consumed (1 cash + 1 QRIS).
+  await req(`/products/${p1.id}/stock`, { method: "POST", body: { delta: 2 } });
+  const p1End = (await req("/products")).data.products.find((x) => x.id === p1.id).stock;
   assert(p1End === stockBefore, `catalog left as found after shift tests (p1 ${p1End} == ${stockBefore})`);
+
+  // 9d. DISCOUNT IS ADMIN-MANAGED — the server never trusts an arbitrary rate.
+  //     A preset not on the admin list is rejected; a disabled discount rejects
+  //     even a listed rate. Both probes use `card` so the 422 is clearly about
+  //     the discount (no cash tender to trip on) and nothing is written.
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p1.id, name: p1.name, price: p1.price, qty: 1 }],
+      discountPct: 15, // NOT one of the admin presets [10, 13, 20]
+      taxRate: 0.1,
+      paymentMethod: "card",
+    },
+  });
+  assert(r.status === 422,
+    `discount 15% (not an admin preset) rejected (status ${r.status})`);
+
+  // Switch discounts OFF entirely.
+  r = await req("/settings", { method: "PUT", body: { discountEnabled: false } });
+  assert(r.status === 200 && r.data.settings?.discountEnabled === false,
+    `discount switched off (status ${r.status})`);
+
+  r = await req("/orders", {
+    method: "POST",
+    body: {
+      customerName: "Walk-in Customer",
+      cashier: "admin",
+      lines: [{ productId: p1.id, name: p1.name, price: p1.price, qty: 1 }],
+      discountPct: 20, // a valid preset, but discounts are now disabled
+      taxRate: 0.1,
+      paymentMethod: "card",
+    },
+  });
+  assert(r.status === 422,
+    `discount rejected while disabled (status ${r.status})`);
 
   // 10. Logout
   r = await req("/logout", { method: "POST" });
   assert(r.status === 200 || r.status === 204, "logout succeeds");
 
-  // Restore the demo tax rate (admin session was just logged out, reuse token).
+  // Restore the demo tax rate & discount defaults (re-login: admin was logged out).
   token = (await req("/login", { method: "POST", body: { username: "admin", password: "admin123" } })).data.token;
-  await req("/settings", { method: "PUT", body: { ...fullForm, taxPct: 10 } });
+  await req("/settings", {
+    method: "PUT",
+    body: { ...fullForm, taxPct: 10, discountEnabled: false, discountPresets: [5, 10, 15, 20] },
+  });
 
   console.log(process.exitCode ? "\n=== SOME TESTS FAILED ===" : "\n=== ALL TESTS PASSED ===");
 })();

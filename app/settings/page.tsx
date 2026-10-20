@@ -4,16 +4,20 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   Building2,
   Loader2,
+  Percent,
+  Plus,
   ReceiptText,
   RotateCcw,
   Save,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import AuthGuard from "@/components/AuthGuard";
 import AppShell from "@/components/AppShell";
 import { useSettingsStore, type StoreSettings } from "@/store/useSettingsStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import { formatCurrency } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 const inputClass =
   "h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-600/10";
@@ -72,6 +76,8 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // Transient box for typing a new discount percentage before "Add preset".
+  const [presetInput, setPresetInput] = useState("");
   // True while the form has unsaved edits. Background refreshes (DataSync
   // polling / refocus) must NOT overwrite what the user is typing, so the
   // sync-from-store effect below is skipped while this is set.
@@ -118,6 +124,21 @@ export default function SettingsPage() {
   };
 
   const exampleTax = (100 * form.taxPct) / 100;
+
+  const addPreset = () => {
+    const value = Math.min(100, Math.max(1, Math.round(Number(presetInput) || 0)));
+    if (!value) return;
+    if (form.discountPresets.includes(value)) {
+      setPresetInput("");
+      return;
+    }
+    set("discountPresets", [...form.discountPresets, value].sort((a, b) => a - b));
+    setPresetInput("");
+  };
+
+  const removePreset = (value: number) => {
+    set("discountPresets", form.discountPresets.filter((p) => p !== value));
+  };
 
   return (
     <AuthGuard roles={["admin"]}>
@@ -207,6 +228,111 @@ export default function SettingsPage() {
                     Example: a {formatCurrency(100)} sale →{" "}
                     {formatCurrency(exampleTax)} tax
                   </p>
+                </div>
+              </section>
+
+              {/* Discount */}
+              <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <SectionHeader
+                  icon={Percent}
+                  title="Discount"
+                  description="Cashiers pick from these presets at the POS. Turn off to disable discounts entirely."
+                />
+                {/* Master on/off switch */}
+                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-700">
+                      Discounts enabled
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      When off, the POS hides the discount row and the server
+                      rejects any discount.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={form.discountEnabled}
+                    aria-label="Discounts enabled"
+                    onClick={() => set("discountEnabled", !form.discountEnabled)}
+                    disabled={saving}
+                    className={cn(
+                      "relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50",
+                      form.discountEnabled ? "bg-blue-600" : "bg-slate-300",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
+                        form.discountEnabled ? "translate-x-5" : "translate-x-0.5",
+                      )}
+                    />
+                  </button>
+                </div>
+
+                {/* Preset percentages */}
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-slate-500">
+                    Preset percentages
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {form.discountPresets.length === 0 && (
+                      <span className="text-xs text-slate-400">
+                        No presets yet — add one below.
+                      </span>
+                    )}
+                    {form.discountPresets.map((value) => (
+                      <span
+                        key={value}
+                        className="flex items-center gap-1 rounded-lg bg-blue-50 py-1 pl-2.5 pr-1.5 text-sm font-semibold text-blue-700"
+                      >
+                        {value}%
+                        <button
+                          type="button"
+                          aria-label={`Remove ${value}% preset`}
+                          onClick={() => removePreset(value)}
+                          disabled={saving}
+                          className="rounded p-0.5 text-blue-400 transition hover:bg-blue-100 hover:text-blue-600 disabled:opacity-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  {/* Add a new preset */}
+                  <div className="mt-3 flex items-center gap-2">
+                    <div className="relative w-32">
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={presetInput}
+                        onChange={(e) => setPresetInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addPreset();
+                          }
+                        }}
+                        placeholder="e.g. 10"
+                        disabled={saving}
+                        aria-label="New discount percentage"
+                        className={`${inputClass} pr-8`}
+                      />
+                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                        %
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={addPreset}
+                      disabled={saving || !presetInput.trim()}
+                      className="flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-600 transition hover:border-blue-300 hover:text-blue-600 disabled:opacity-50"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add preset
+                    </button>
+                  </div>
                 </div>
               </section>
 

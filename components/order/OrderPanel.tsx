@@ -25,6 +25,7 @@ import { printOrderReceipt } from "@/lib/receipt";
 import CartItem from "./CartItem";
 import CartSummary from "./CartSummary";
 import CashDialog from "./CashDialog";
+import QrisDialog from "./QrisDialog";
 import OpenShiftDialog from "@/components/shift/OpenShiftDialog";
 
 /**
@@ -60,6 +61,8 @@ export default function OrderPanel({
   const [chargeError, setChargeError] = useState("");
   // Cash only: the tender dialog is open and waiting for "money received".
   const [cashOpen, setCashOpen] = useState(false);
+  // QRIS preview: the QR display is open, waiting for the cashier to confirm.
+  const [qrisOpen, setQrisOpen] = useState(false);
   // No shift open yet — the open-shift popup is waiting for a float.
   const [shiftPrompt, setShiftPrompt] = useState(false);
 
@@ -109,19 +112,28 @@ export default function OrderPanel({
 
     checkout();
     setCashOpen(false);
+    setQrisOpen(false);
     setReceipt(result.order);
   };
 
   const handleCharge = async () => {
     if (cart.length === 0 || charging) return;
-    // Money only moves INSIDE a shift — no open shift → ask for the drawer
-    // float first, then the same charge continues automatically.
+    // ALL selling runs INSIDE a shift — no open shift → ask for the drawer
+    // float first, then the same charge continues automatically. This gates
+    // every method (cash, card AND the QRIS preview) the same way.
     if (!currentOpenShift(useShiftStore.getState())) {
       await useShiftStore.getState().hydrate({ silent: true });
       if (!currentOpenShift(useShiftStore.getState())) {
         setShiftPrompt(true);
         return;
       }
+    }
+    // QRIS (Iteration 16) is a FRONTEND-ONLY preview: no money moves and no
+    // order is saved — it just shows the QR screen (still shift-gated above).
+    if (paymentMethod === "qris") {
+      setChargeError("");
+      setQrisOpen(true);
+      return;
     }
     // Cash stops at the tender dialog; card charges straight through.
     if (paymentMethod === "cash" && !cashOpen) {
@@ -139,6 +151,21 @@ export default function OrderPanel({
   const handleCashCancel = () => {
     if (charging) return;
     setCashOpen(false);
+    setChargeError("");
+  };
+
+  /**
+   * QRIS confirmed by the cashier (they verified the customer's payment) —
+   * create the REAL order through the normal checkout path. `amountPaid` is
+   * omitted: QRIS is a non-cash method, the server sets paid = total, change 0.
+   */
+  const handleQrisConfirm = () => {
+    void processCheckout();
+  };
+
+  const handleQrisCancel = () => {
+    if (charging) return;
+    setQrisOpen(false);
     setChargeError("");
   };
 
@@ -276,6 +303,21 @@ export default function OrderPanel({
               void handleCharge();
             }}
             onCancel={() => setShiftPrompt(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* QRIS dialog — shows the QR, then creates the real order on confirm */}
+      <AnimatePresence>
+        {qrisOpen && !receipt && (
+          <QrisDialog
+            total={due}
+            rounding={rounding}
+            merchantName={settings.storeName}
+            charging={charging}
+            error={chargeError}
+            onConfirm={handleQrisConfirm}
+            onCancel={handleQrisCancel}
           />
         )}
       </AnimatePresence>

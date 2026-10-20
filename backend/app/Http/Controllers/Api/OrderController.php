@@ -35,7 +35,7 @@ class OrderController extends Controller
             'lines.*.productId' => ['required', 'integer', 'exists:products,id'],
             'lines.*.qty' => ['required', 'integer', 'min:1'],
             'discountPct' => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'paymentMethod' => ['required', Rule::in(['cash', 'card'])],
+            'paymentMethod' => ['required', Rule::in(['cash', 'card', 'qris'])],
             'taxRate' => ['required', 'numeric', 'min:0', 'max:1'],
             // Cash must state the tendered amount; card pays exactly the total.
             'amountPaid' => [Rule::requiredIf(fn () => $request->input('paymentMethod') === 'cash'), 'nullable', 'numeric', 'min:0'],
@@ -44,6 +44,13 @@ class OrderController extends Controller
         try {
             $order = DB::transaction(function () use ($request, $data) {
                 $settings = $this->loadSettings();
+
+                // Discount is ADMIN-CONTROLLED: the requested percentage is
+                // never trusted — it must be 0, or one of the admin's enabled
+                // presets. Validated before any money is computed so a bad
+                // value 422s without locking or writing anything.
+                $discountPct = $this->resolveDiscountPct($settings, $data['discountPct'] ?? 0);
+
                 $subtotal = 0;
 
                 // Lock products and validate stock before mutating anything.
@@ -75,7 +82,6 @@ class OrderController extends Controller
                     ];
                 }
 
-                $discountPct = $data['discountPct'] ?? 0;
                 $discount = $subtotal * ($discountPct / 100);
                 $taxable = max(0, $subtotal - $discount);
                 $taxRate = $data['taxRate'];
@@ -168,6 +174,43 @@ class OrderController extends Controller
             'message' => 'Order voided — stock restored.',
             'order' => new OrderResource($order->fresh('items')),
         ]);
+    }
+
+    /**
+     * Discount is ADMIN-CONTROLLED. The client's discountPct is never trusted:
+     * it must be 0 (no discount), or exactly one of the admin's enabled
+     * presets while the master discount switch is ON. Anything else is a 422,
+     * so a cashier cannot bypass the presets by posting an arbitrary rate.
+     *
+     * @param  array<string, mixed>  $settings
+     */
+    private function resolveDiscountPct(array $settings, float $requested): float
+    {
+        $requested = round($requested, 2);
+
+        // 0 (or a negative/empty value) always means "no discount".
+        if ($requested <= 0) {
+            return 0.0;
+        }
+
+        if (! Setting::parseEnabled($settings['discountEnabled'] ?? null)) {
+            throw ValidationException::withMessages([
+                'discountPct' => ['Discount is currently disabled.'],
+            ]);
+        }
+
+        $presets = array_map(
+            fn ($p) => (float) $p,
+            Setting::parsePresets($settings['discountPresets'] ?? null),
+        );
+
+        if (! in_array($requested, $presets, true)) {
+            throw ValidationException::withMessages([
+                'discountPct' => ['Discount not allowed. Choose an allowed discount.'],
+            ]);
+        }
+
+        return $requested;
     }
 
     private function loadSettings(): array

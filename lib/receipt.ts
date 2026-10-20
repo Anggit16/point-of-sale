@@ -41,7 +41,14 @@ function receiptHtml(order: Order, settings: StoreSettings): string {
     row("Date", new Date(order.createdAt).toLocaleString()),
     row("Cashier", order.cashier),
     row("Customer", order.customerName),
-    row("Payment", order.paymentMethod === "card" ? "Card" : "Cash"),
+    row(
+      "Payment",
+      order.paymentMethod === "qris"
+        ? "QRIS"
+        : order.paymentMethod === "card"
+          ? "Card"
+          : "Cash",
+    ),
   ].join("");
 
   const items = order.lines

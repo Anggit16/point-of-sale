@@ -12,6 +12,10 @@ export interface StoreSettings {
   phone: string;
   taxPct: number;
   receiptFooter: string;
+  /** Master discount switch — when off, the POS hides the discount row and the server rejects any discount. */
+  discountEnabled: boolean;
+  /** Admin-managed percentages a cashier may pick at the POS. */
+  discountPresets: number[];
 }
 
 const DEFAULT_SETTINGS: StoreSettings = {
@@ -21,6 +25,8 @@ const DEFAULT_SETTINGS: StoreSettings = {
   phone: "",
   taxPct: 10,
   receiptFooter: "Thank you for your purchase!",
+  discountEnabled: false,
+  discountPresets: [5, 10, 15, 20],
 };
 
 interface SettingsState {

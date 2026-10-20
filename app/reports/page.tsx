@@ -7,6 +7,7 @@ import {
   CreditCard,
   Download,
   Loader2,
+  QrCode,
   Receipt,
   ShoppingBag,
   TrendingUp,
@@ -77,6 +78,7 @@ export default function ReportsPage() {
       ["Average sale", summary.avgTransaction],
       ["Cash total", summary.cashTotal],
       ["Card total", summary.cardTotal],
+      ["QRIS total", summary.qrisTotal],
       [],
       ["TRANSACTIONS"],
       [
@@ -102,7 +104,11 @@ export default function ReportsPage() {
           o.discount,
           o.tax,
           o.total,
-          o.paymentMethod === "card" ? "Card" : "Cash",
+          o.paymentMethod === "qris"
+            ? "QRIS"
+            : o.paymentMethod === "card"
+              ? "Card"
+              : "Cash",
         ],
       ),
       [],
@@ -115,7 +121,10 @@ export default function ReportsPage() {
 
   const cashPct =
     summary.revenue > 0 ? (summary.cashTotal / summary.revenue) * 100 : 0;
-  const cardPct = 100 - cashPct;
+  const cardPct =
+    summary.revenue > 0 ? (summary.cardTotal / summary.revenue) * 100 : 0;
+  const qrisPct =
+    summary.revenue > 0 ? (summary.qrisTotal / summary.revenue) * 100 : 0;
 
   if (loading && orders.length === 0) {
     return (
@@ -267,6 +276,26 @@ export default function ReportsPage() {
                       animate={{ width: `${cardPct}%` }}
                       transition={{ duration: 0.4 }}
                       className="h-full rounded-full bg-blue-500"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-sm">
+                    <span className="flex items-center gap-1.5 font-medium text-slate-600">
+                      <QrCode className="h-4 w-4 text-violet-500" />
+                      QRIS
+                    </span>
+                    <span className="tabular-nums text-slate-500">
+                      {formatCurrency(summary.qrisTotal)} ·{" "}
+                      {qrisPct.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${qrisPct}%` }}
+                      transition={{ duration: 0.4 }}
+                      className="h-full rounded-full bg-violet-500"
                     />
                   </div>
                 </div>

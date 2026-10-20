@@ -8,6 +8,7 @@ import {
   Download,
   Hash,
   Loader2,
+  QrCode,
   Receipt,
   Search,
   ShoppingBag,
@@ -99,7 +100,11 @@ export default function TransactionsPage() {
             (o.total - (o.subtotal - o.discount + o.tax)) * 100,
           ) / 100,
           o.total,
-          o.paymentMethod === "card" ? "Card" : "Cash",
+          o.paymentMethod === "qris"
+            ? "QRIS"
+            : o.paymentMethod === "card"
+              ? "Card"
+              : "Cash",
           o.amountPaid ?? o.total,
           o.change ?? 0,
           o.status === "void" ? "Void" : "Active",
@@ -259,12 +264,16 @@ export default function TransactionsPage() {
                         <div
                           className={cn(
                             "grid h-10 w-10 shrink-0 place-items-center rounded-xl",
-                            order.paymentMethod === "card"
-                              ? "bg-blue-50 text-blue-600"
-                              : "bg-emerald-50 text-emerald-600",
+                            order.paymentMethod === "qris"
+                              ? "bg-violet-50 text-violet-600"
+                              : order.paymentMethod === "card"
+                                ? "bg-blue-50 text-blue-600"
+                                : "bg-emerald-50 text-emerald-600",
                           )}
                         >
-                          {order.paymentMethod === "card" ? (
+                          {order.paymentMethod === "qris" ? (
+                            <QrCode className="h-5 w-5" />
+                          ) : order.paymentMethod === "card" ? (
                             <CreditCard className="h-5 w-5" />
                           ) : (
                             <Banknote className="h-5 w-5" />

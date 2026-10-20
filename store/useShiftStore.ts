@@ -15,6 +15,10 @@ export interface Shift {
   cashIn: number | null;
   refunds: number | null;
   cardTotal: number | null;
+  /** QRIS sales in the window (active orders), cashless like card. */
+  qrTotal: number | null;
+  /** Combined takings (cash + card + QRIS), active orders — grand total. */
+  totalSales: number | null;
   expectedCash: number | null;
   countedCash: number | null;
   difference: number | null;
